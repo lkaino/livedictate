@@ -32,6 +32,35 @@ public sealed class AppSettings
     /// <summary>Languages each participant (by their Teams name) has been in meetings with.</summary>
     public Dictionary<string, List<string>> ParticipantLanguages { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Keep a running summary of the meeting with the local Claude Code CLI.</summary>
+    public bool SummaryEnabled { get; set; } = false;
+
+    /// <summary>Claude Code model: an alias (haiku, sonnet, opus) or a full model name.</summary>
+    public string SummaryModel { get; set; } = "sonnet";
+
+    /// <summary>The short-term summary covers this many minutes.</summary>
+    public int SummaryRecentMinutes { get; set; } = 5;
+
+    /// <summary>New captions are sent to Claude at most this often.</summary>
+    public int SummaryIntervalSeconds { get; set; } = 60;
+
+    public bool SummaryTopmost { get; set; } = true;
+
+    /// <summary>Where the summary window was: left, top, width, height (empty = default).</summary>
+    public double[] SummaryWindowBounds { get; set; } = [];
+
+    /// <summary>Path to claude.exe; empty = find it (PATH, ~/.local/bin, the Claude desktop app).</summary>
+    public string ClaudePath { get; set; } = "";
+
+    /// <summary>Base text size in the summary window (Ctrl + mouse wheel changes it).</summary>
+    public double SummaryFontSize { get; set; } = 15;
+
+    /// <summary>Font of the summary window (right-click > Font).</summary>
+    public string SummaryFont { get; set; } = "Segoe UI Variable Text";
+
+    /// <summary>Projects meetings are matched to by title, for the summary's documentation and notes.</summary>
+    public List<Project> Projects { get; set; } = [];
+
     public bool AutoScroll { get; set; } = true;
 
     /// <summary>While a meeting is on, save the transcript every this many minutes (0 = only at the end).</summary>

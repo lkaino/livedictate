@@ -47,6 +47,8 @@
             <Button Content="Save (selected formats)" Click="OnSaveAllClick" />
             <Button Content="New transcript" Click="OnNewSessionClick" />
             <Button Content="Open folder" Click="OnOpenFolderClick" />
+            <Button Content="Summary" Click="OnSummaryClick"
+                    ToolTip="Show the meeting summary window. Outside a meeting, Update now there summarizes the transcript shown." />
             <Button Content="Diagnostics" Click="OnDiagnosticsClick"
                     ToolTip="Dump the Teams UI tree to a file - useful if captions aren't being picked up." />
         </WrapPanel>
@@ -218,6 +220,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <TextBlock Text="Save to:" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -290,6 +293,24 @@
 
                 <TextBlock Grid.Row="9" Grid.ColumnSpan="3" Margin="0,4,0,0" Foreground="#777" TextWrapping="Wrap"
                            Text="The green bars show sound on each device right now. Speak, or play something, and open a list to see which device hears it." />
+
+                <WrapPanel Grid.Row="10" Grid.ColumnSpan="3" Margin="0,10,0,0">
+                    <CheckBox x:Name="SummaryEnabledBox" Content="Summarize meetings with Claude" VerticalAlignment="Center"
+                              Click="OnSettingChanged" Margin="0,0,12,0"
+                              ToolTip="Opens a summary window in meetings: the last few minutes and the meeting so far, written by your local Claude Code (it needs to be installed and signed in). Uses one Claude conversation per meeting and sends only new captions." />
+                    <TextBlock Text="Model:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="SummaryModelBox" Width="110" IsEditable="True"
+                              SelectionChanged="OnSettingChanged" LostFocus="OnSettingChanged"
+                              ToolTip="haiku is fast and cheap; sonnet and opus write better summaries. A full model name works too." />
+                    <TextBlock Text="Recent:" VerticalAlignment="Center" Margin="12,0,6,0" />
+                    <ComboBox x:Name="SummaryRecentBox" Width="80" SelectionChanged="OnSettingChanged"
+                              ToolTip="How many minutes the short-term summary covers." />
+                    <TextBlock Text="Update every" VerticalAlignment="Center" Margin="12,0,6,0" />
+                    <ComboBox x:Name="SummaryIntervalBox" Width="80" SelectionChanged="OnSettingChanged"
+                              ToolTip="How often new captions are sent. Less often uses fewer tokens. The whole-meeting summary is rewritten every 5 minutes." />
+                    <Button Content="Projects…" Margin="12,0,0,0" Padding="8,1" Click="OnProjectsClick"
+                            ToolTip="Projects meetings belong to (matched by title keywords like ESPS), with notes and documentation for the summary." />
+                </WrapPanel>
             </Grid>
         </Expander>
 

@@ -11,6 +11,7 @@ using Microsoft.Win32;
 using TeamsCaptionsSaver.Desktop.Audio;
 using TeamsCaptionsSaver.Desktop.Capture;
 using TeamsCaptionsSaver.Desktop.Models;
+using TeamsCaptionsSaver.Desktop.Summary;
 using TeamsCaptionsSaver.Desktop.Transcript;
 
 namespace TeamsCaptionsSaver.Desktop;
@@ -25,6 +26,7 @@ public partial class MainWindow : Window
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly TeamsCaptionReader _reader = new();
     private readonly CaptionLanguageController _language;
+    private readonly MeetingSummarizer _summary;
     private readonly DispatcherTimer _backupTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _levelTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
@@ -46,6 +48,9 @@ public partial class MainWindow : Window
     private int _meetingKey; // the reader's id of the meeting this session belongs to
 
     private static readonly int[] PeriodicSaveChoices = [0, 1, 2, 5, 10];
+    private static readonly string[] SummaryModels = ["haiku", "sonnet", "opus"];
+    private static readonly int[] SummaryRecentChoices = [2, 3, 5, 10];
+    private static readonly int[] SummaryIntervalChoices = [30, 60, 120, 300];
     private static readonly int[] AudioPartChoices = [5, 10, 15, 30, 60];
     private static readonly (int Channels, int Kbps, string Label)[] AudioQualityChoices =
     [
@@ -60,6 +65,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _language = new CaptionLanguageController(_settings, _reader);
         _language.CurrentChanged += ShowMeetingLanguage;
+        _summary = new MeetingSummarizer(_settings, () => _language.Current);
         _session = NewSession();
         LoadSettingsIntoUi();
 
@@ -165,6 +171,7 @@ public partial class MainWindow : Window
         }
 
         _language.OnSnapshot(snap);
+        _summary.OnCaptions(_session.Entries);
         UpdateStatus(snap);
     }
 
@@ -180,6 +187,8 @@ public partial class MainWindow : Window
         _session.Title = title.Length > 0 ? title : _session.Title;
         _language.MeetingStarted();
         LanguagePanel.IsEnabled = true;
+        _summary.OnCaptions(_session.Entries);
+        _summary.MeetingStarted(_session.Title);
 
         // Fix the file name now: periodic saves then overwrite the same files, and the audio matches it.
         _session.FileBaseName = TranscriptExporter.BuildFileName(_settings.FilenamePattern, _session);
@@ -193,6 +202,7 @@ public partial class MainWindow : Window
         _meetingActive = false;
         _language.MeetingEnded();
         LanguagePanel.IsEnabled = false;
+        _summary.MeetingEnded(SummaryPath());
         StopAudio();
         _sessionEnded = true;
         _session.EndedAt = DateTime.Now;
@@ -204,6 +214,33 @@ public partial class MainWindow : Window
             var paths = SaveAll(useFilter: false);
             if (paths != null) Log.Write($"Meeting ended - transcript auto-saved ({paths.Count} files).");
         }
+    }
+
+    /// <summary>Where the meeting's summary is saved: next to its transcript.</summary>
+    private string? SummaryPath()
+    {
+        try
+        {
+            var name = _session.FileBaseName ?? TranscriptExporter.BuildFileName(_settings.FilenamePattern, _session);
+            return Path.Combine(SessionFolder, name + " summary.md");
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private void OnProjectsClick(object sender, RoutedEventArgs e)
+    {
+        if (!ProjectsWindow.Show(this, _settings.Projects, _meetingActive ? _session.Title : null)) return;
+        _settings.Save();
+        Log.Write($"Projects edited ({_settings.Projects.Count}).");
+    }
+
+    private void OnSummaryClick(object sender, RoutedEventArgs e)
+    {
+        _summary.OnCaptions(_session.Entries);
+        _summary.Show();
     }
 
     private void UpdateStatus(CaptureSnapshot snap)
@@ -802,6 +839,13 @@ public partial class MainWindow : Window
         PreferredLanguageBox.ItemsSource = SpokenLanguage.Choices;
         LanguageOverrideBox.ItemsSource = _language.Choices().ToList();
         PreferredLanguageBox.Text = _settings.PreferredCaptionLanguage;
+        SummaryEnabledBox.IsChecked = _settings.SummaryEnabled;
+        SummaryModelBox.ItemsSource = SummaryModels;
+        SummaryModelBox.Text = _settings.SummaryModel;
+        SummaryRecentBox.ItemsSource = SummaryRecentChoices.Select(m => $"{m} min").ToList();
+        SummaryRecentBox.SelectedIndex = NearestIndex(SummaryRecentChoices, _settings.SummaryRecentMinutes);
+        SummaryIntervalBox.ItemsSource = SummaryIntervalChoices.Select(s => s < 60 ? $"{s} s" : $"{s / 60} min").ToList();
+        SummaryIntervalBox.SelectedIndex = NearestIndex(SummaryIntervalChoices, _settings.SummaryIntervalSeconds);
 
         foreach (var (ext, label) in TranscriptExporter.Formats)
         {
@@ -948,6 +992,12 @@ public partial class MainWindow : Window
             .Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList();
         _reader.AutoEnableCaptions = _settings.AutoEnableCaptions;
         _language.SettingsChanged();
+        _settings.SummaryEnabled = SummaryEnabledBox.IsChecked == true;
+        var model = ((SummaryModelBox.SelectedItem as string) ?? SummaryModelBox.Text).Trim();
+        if (model.Length > 0) _settings.SummaryModel = model;
+        if (SummaryRecentBox.SelectedIndex >= 0) _settings.SummaryRecentMinutes = SummaryRecentChoices[SummaryRecentBox.SelectedIndex];
+        if (SummaryIntervalBox.SelectedIndex >= 0) _settings.SummaryIntervalSeconds = SummaryIntervalChoices[SummaryIntervalBox.SelectedIndex];
+        _summary.SettingsChanged();
 
         if (PeriodicSaveBox.SelectedIndex >= 0) _settings.PeriodicSaveMinutes = PeriodicSaveChoices[PeriodicSaveBox.SelectedIndex];
         _settings.RecordAudio = RecordAudioBox.IsChecked == true;
@@ -994,5 +1044,6 @@ public partial class MainWindow : Window
         _backupTimer.Stop();
         _tickTimer.Stop();
         _reader.Dispose();
+        _summary.Dispose();
     }
 }
