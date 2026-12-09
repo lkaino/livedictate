@@ -24,6 +24,7 @@ public partial class MainWindow : Window
 
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly TeamsCaptionReader _reader = new();
+    private readonly CaptionLanguageController _language;
     private readonly DispatcherTimer _backupTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _levelTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
@@ -57,6 +58,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _language = new CaptionLanguageController(_settings, _reader);
+        _language.CurrentChanged += ShowMeetingLanguage;
         _session = NewSession();
         LoadSettingsIntoUi();
 
@@ -161,6 +164,7 @@ public partial class MainWindow : Window
                 FindChild<ScrollViewer>(TranscriptGrid)?.ScrollToEnd();
         }
 
+        _language.OnSnapshot(snap);
         UpdateStatus(snap);
     }
 
@@ -174,6 +178,8 @@ public partial class MainWindow : Window
             _session = NewSession();
         _sessionEnded = false;
         _session.Title = title.Length > 0 ? title : _session.Title;
+        _language.MeetingStarted();
+        LanguagePanel.IsEnabled = true;
 
         // Fix the file name now: periodic saves then overwrite the same files, and the audio matches it.
         _session.FileBaseName = TranscriptExporter.BuildFileName(_settings.FilenamePattern, _session);
@@ -185,6 +191,8 @@ public partial class MainWindow : Window
     private void OnMeetingEnded()
     {
         _meetingActive = false;
+        _language.MeetingEnded();
+        LanguagePanel.IsEnabled = false;
         StopAudio();
         _sessionEnded = true;
         _session.EndedAt = DateTime.Now;
@@ -790,6 +798,10 @@ public partial class MainWindow : Window
         AutoSaveBox.IsChecked = _settings.AutoSaveOnMeetingEnd;
         AutoEnableBox.IsChecked = _settings.AutoEnableCaptions;
         AutoScrollBox.IsChecked = _settings.AutoScroll;
+        AutoLanguageBox.IsChecked = _settings.AutoCaptionLanguage;
+        PreferredLanguageBox.ItemsSource = SpokenLanguage.Choices;
+        LanguageOverrideBox.ItemsSource = _language.Choices().ToList();
+        PreferredLanguageBox.Text = _settings.PreferredCaptionLanguage;
 
         foreach (var (ext, label) in TranscriptExporter.Formats)
         {
@@ -884,6 +896,42 @@ public partial class MainWindow : Window
     internal static double MeterLevel(float peak) =>
         peak <= 0.001f ? 0 : Math.Clamp((20 * Math.Log10(peak) + 60) / 60, 0, 1);
 
+    /// <summary>What <see cref="ShowMeetingLanguage"/> last put in the override box.</summary>
+    private string _shownLanguage = "";
+
+    /// <summary>
+    /// Shows the meeting's caption language in the override box, unless you're in the middle of
+    /// changing it (typed something else, or the list is open). Having the focus alone doesn't count:
+    /// the box gets the focus when the window opens.
+    /// </summary>
+    private void ShowMeetingLanguage()
+    {
+        bool editing = LanguageOverrideBox.IsDropDownOpen ||
+                       (LanguageOverrideBox.IsKeyboardFocusWithin && LanguageOverrideBox.Text != _shownLanguage);
+        if (editing) return;
+        LanguageOverrideBox.ItemsSource = _language.Choices().ToList();
+        LanguageOverrideBox.Text = _shownLanguage = _language.Current ?? "";
+    }
+
+    private void OnLanguageOverrideClick(object sender, RoutedEventArgs e)
+    {
+        var language = ((LanguageOverrideBox.SelectedItem as string) ?? LanguageOverrideBox.Text).Trim();
+        if (language.Length == 0) return;
+        if (!_language.Override(language))
+            Log.Write("Caption language: there's no meeting to set it for.");
+        Keyboard.ClearFocus();
+        ShowMeetingLanguage();
+    }
+
+    private void OnParticipantLanguagesClick(object sender, RoutedEventArgs e)
+    {
+        if (!ParticipantLanguagesWindow.Show(this, _settings.ParticipantLanguages, _language.Present, _language.Choices())) return;
+        _settings.Save();
+        _language.LanguagesEdited();
+        ShowMeetingLanguage(); // its list offers the stored languages
+        Log.Write("Participant languages edited.");
+    }
+
     private void OnSettingChanged(object sender, RoutedEventArgs e)
     {
         if (_loadingSettings) return;
@@ -893,9 +941,13 @@ public partial class MainWindow : Window
         _settings.AutoSaveOnMeetingEnd = AutoSaveBox.IsChecked == true;
         _settings.AutoEnableCaptions = AutoEnableBox.IsChecked == true;
         _settings.AutoScroll = AutoScrollBox.IsChecked == true;
+        _settings.AutoCaptionLanguage = AutoLanguageBox.IsChecked == true;
+        // A picked item arrives before the text box shows it; typing clears the selection.
+        _settings.PreferredCaptionLanguage = ((PreferredLanguageBox.SelectedItem as string) ?? PreferredLanguageBox.Text).Trim();
         _settings.AutoSaveFormats = FormatsPanel.Children.OfType<CheckBox>()
             .Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList();
         _reader.AutoEnableCaptions = _settings.AutoEnableCaptions;
+        _language.SettingsChanged();
 
         if (PeriodicSaveBox.SelectedIndex >= 0) _settings.PeriodicSaveMinutes = PeriodicSaveChoices[PeriodicSaveBox.SelectedIndex];
         _settings.RecordAudio = RecordAudioBox.IsChecked == true;

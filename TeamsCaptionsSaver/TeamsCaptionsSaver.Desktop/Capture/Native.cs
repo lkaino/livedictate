@@ -33,6 +33,42 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint attach, uint attachTo, bool doAttach);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    /// <summary>
+    /// Puts <paramref name="hwnd"/> back in front after Teams took the focus (pressing its controls through
+    /// UI Automation activates it). Windows only lets the foreground thread change the foreground window,
+    /// so this briefly shares input state with that thread.
+    /// </summary>
+    public static void RestoreForeground(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+        var foreground = GetForegroundWindow();
+        if (foreground == hwnd) return;
+        uint foregroundThread = GetWindowThreadProcessId(foreground, out _);
+        uint thisThread = GetCurrentThreadId();
+        bool attached = foregroundThread != 0 && foregroundThread != thisThread &&
+                        AttachThreadInput(thisThread, foregroundThread, true);
+        try
+        {
+            SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached) AttachThreadInput(thisThread, foregroundThread, false);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT
     {

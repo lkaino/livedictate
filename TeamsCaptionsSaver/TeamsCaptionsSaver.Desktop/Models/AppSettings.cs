@@ -20,6 +20,18 @@ public sealed class AppSettings
     /// <summary>Open More &gt; Language and speech &gt; Turn on live captions when a meeting starts.</summary>
     public bool AutoEnableCaptions { get; set; } = true;
 
+    /// <summary>
+    /// Choose Teams' meeting spoken language from the participants (<see cref="ParticipantLanguages"/>),
+    /// asking when someone is new. Teams applies it to everyone's captions in the meeting.
+    /// </summary>
+    public bool AutoCaptionLanguage { get; set; } = true;
+
+    /// <summary>Used when the participants share several languages, as Teams names it ("Finnish (Finland)").</summary>
+    public string PreferredCaptionLanguage { get; set; } = "";
+
+    /// <summary>Languages each participant (by their Teams name) has been in meetings with.</summary>
+    public Dictionary<string, List<string>> ParticipantLanguages { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public bool AutoScroll { get; set; } = true;
 
     /// <summary>While a meeting is on, save the transcript every this many minutes (0 = only at the end).</summary>
@@ -62,6 +74,7 @@ public sealed class AppSettings
                 {
                     // Deserialization replaces the dictionary, losing the case-insensitive comparer.
                     loaded.SpeakerAliases = new(loaded.SpeakerAliases, StringComparer.OrdinalIgnoreCase);
+                    loaded.ParticipantLanguages = new(loaded.ParticipantLanguages, StringComparer.OrdinalIgnoreCase);
                     return loaded;
                 }
             }

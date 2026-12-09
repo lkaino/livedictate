@@ -21,6 +21,14 @@
             <DockPanel>
                 <Ellipse x:Name="StatusDot" Width="12" Height="12" Fill="Gray" Margin="0,0,10,0" VerticalAlignment="Center" />
                 <TextBlock x:Name="CountText" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#555" />
+                <StackPanel x:Name="LanguagePanel" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                            Margin="12,0,16,0" IsEnabled="False"
+                            ToolTip="The meeting's caption language (Teams' Meeting spoken language). Pick another and press Set to switch: it's also remembered for everyone in the meeting.">
+                    <TextBlock Text="Captions:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#555" />
+                    <ComboBox x:Name="LanguageOverrideBox" Width="170" IsEditable="True" />
+                    <Button x:Name="LanguageOverrideButton" Content="Set" Margin="4,0,0,0" Padding="10,1" MinWidth="0"
+                            Click="OnLanguageOverrideClick" />
+                </StackPanel>
                 <StackPanel>
                     <TextBlock x:Name="StatusText" FontWeight="SemiBold" FontSize="14" Text="Starting…" />
                     <TextBlock x:Name="StatusDetail" Foreground="#555" TextWrapping="Wrap" />
@@ -209,6 +217,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <TextBlock Text="Save to:" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -242,12 +251,24 @@
                 </WrapPanel>
 
                 <WrapPanel Grid.Row="5" Grid.ColumnSpan="3" Margin="0,8,0,0">
+                    <CheckBox x:Name="AutoLanguageBox" Content="Choose the caption language from the participants"
+                              VerticalAlignment="Center" Click="OnSettingChanged" Margin="0,0,12,0"
+                              ToolTip="Sets Teams' 'Meeting spoken language' to a language everyone in the meeting knows, and asks when someone is new. It changes the captions for everyone in the meeting." />
+                    <TextBlock Text="Preferred:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="PreferredLanguageBox" Width="200" IsEditable="True"
+                              SelectionChanged="OnSettingChanged" LostFocus="OnSettingChanged"
+                              ToolTip="Used when the participants share several languages. Type any language exactly as Teams lists it." />
+                    <Button Content="Participant languages…" Margin="12,0,0,0" Padding="8,1" Click="OnParticipantLanguagesClick"
+                            ToolTip="Show and edit the languages stored for each person." />
+                </WrapPanel>
+
+                <WrapPanel Grid.Row="6" Grid.ColumnSpan="3" Margin="0,8,0,0">
                     <TextBlock Text="During the meeting, save the transcript:" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <ComboBox x:Name="PeriodicSaveBox" Width="150" SelectionChanged="OnSettingChanged"
                               ToolTip="Overwrites the same transcript files each time, so little is lost if the PC or app crashes." />
                 </WrapPanel>
 
-                <WrapPanel Grid.Row="6" Grid.ColumnSpan="3" Margin="0,10,0,0">
+                <WrapPanel Grid.Row="7" Grid.ColumnSpan="3" Margin="0,10,0,0">
                     <CheckBox x:Name="RecordAudioBox" Content="Record meeting audio" VerticalAlignment="Center"
                               Click="OnSettingChanged" Margin="0,0,12,0"
                               ToolTip="Saves Ogg Opus files next to the transcript. Changes apply from the next meeting." />
@@ -256,7 +277,7 @@
                     <ComboBox x:Name="AudioPartBox" Width="90" SelectionChanged="OnSettingChanged" />
                 </WrapPanel>
 
-                <WrapPanel Grid.Row="7" Grid.ColumnSpan="3" Margin="0,6,0,0">
+                <WrapPanel Grid.Row="8" Grid.ColumnSpan="3" Margin="0,6,0,0">
                     <TextBlock Text="Me (microphone):" VerticalAlignment="Center" Margin="0,0,6,0" />
                     <ComboBox x:Name="MicrophoneBox" Width="300" DropDownOpened="OnDevicesDropDownOpened"
                               SelectionChanged="OnSettingChanged" ItemTemplate="{StaticResource DeviceItemTemplate}"
@@ -267,7 +288,7 @@
                               ToolTip="Records what plays through this device - pick the one Teams uses." />
                 </WrapPanel>
 
-                <TextBlock Grid.Row="8" Grid.ColumnSpan="3" Margin="0,4,0,0" Foreground="#777" TextWrapping="Wrap"
+                <TextBlock Grid.Row="9" Grid.ColumnSpan="3" Margin="0,4,0,0" Foreground="#777" TextWrapping="Wrap"
                            Text="The green bars show sound on each device right now. Speak, or play something, and open a list to see which device hears it." />
             </Grid>
         </Expander>

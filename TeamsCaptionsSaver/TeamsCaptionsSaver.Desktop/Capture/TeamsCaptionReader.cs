@@ -12,7 +12,8 @@ public sealed record CaptureSnapshot(
     bool CaptionsVisible,
     string MeetingTitle,
     IReadOnlyList<ParsedCaption> Captions,
-    int MeetingKey = 0);
+    int MeetingKey = 0,
+    IReadOnlyList<string>? Participants = null);
 
 /// <summary>
 /// Reads live captions from the Microsoft Teams desktop client (new Teams, ms-teams.exe) through
@@ -27,6 +28,11 @@ public sealed class TeamsCaptionReader : IDisposable
     private const string LanguageSpeechMenuId = "LanguageSpeechMenuControl-id";
     private const string CaptionsMenuItemId = "closed-captions-button";
     private const string CaptionsPanelDismissId = "captions-panel-dismiss-button";
+    private const string CaptionSettingsButtonId = "captions-settings-menu-trigger-button-non-overflow";
+
+    /// <summary>Button names that confirm a change in a Teams dialog (English and Finnish Teams).</summary>
+    private static readonly string[] ConfirmNames =
+        ["Confirm", "Change", "Update", "Save", "Apply", "Yes", "OK", "Vahvista", "Muuta", "Päivitä", "Tallenna", "Käytä", "Kyllä"];
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(1000);
     private static readonly TimeSpan WindowRefreshInterval = TimeSpan.FromSeconds(3);
@@ -41,6 +47,15 @@ public sealed class TeamsCaptionReader : IDisposable
     private static readonly TimeSpan AutoEnableDelay = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan AutoEnableRetry = TimeSpan.FromSeconds(20);
     private const int MaxAutoEnableAttempts = 3;
+    private static readonly TimeSpan LanguageRetry = TimeSpan.FromSeconds(30);
+    private const int MaxLanguageAttempts = 3;
+
+    /// <summary>
+    /// Teams rebuilds the captions panel when the spoken language changes. Meanwhile the captions look
+    /// "off", and auto-enable would press the Captions toggle - turning them off for real. So it waits.
+    /// </summary>
+    private static readonly TimeSpan CaptionsRebuildGrace = TimeSpan.FromSeconds(15);
+    private DateTime _captionsRebuiltAt = DateTime.MinValue;
 
     private readonly CacheRequest _subtreeRequest;
     private CancellationTokenSource? _cts;
@@ -59,6 +74,9 @@ public sealed class TeamsCaptionReader : IDisposable
     /// <summary>Changes whenever we start following a different meeting (e.g. one was put on hold).</summary>
     private int _meetingKey;
 
+    /// <summary>People shown in the followed meeting's video tiles at the last scan.</summary>
+    private IReadOnlyList<string> _participants = [];
+
     /// <summary>Key (RuntimeId) of <see cref="_hangupButton"/>, so a rescan doesn't look it up again.</summary>
     private string? _hangupKey;
     private readonly HashSet<string> _reportedOnHold = [];
@@ -74,7 +92,29 @@ public sealed class TeamsCaptionReader : IDisposable
     private int _autoEnableAttempts;
     private DateTime _lastAutoEnableAttempt = DateTime.MinValue;
 
+    private volatile string _captionLanguage = "";
+    private volatile bool _languageChanged;
+    private int _languageAttempts;
+    private DateTime _lastLanguageAttempt = DateTime.MinValue;
+    private bool _languageDone;
+
     public bool AutoEnableCaptions { get; set; }
+
+    /// <summary>
+    /// Meeting spoken language to set once captions are on, as Teams names it ("Finnish (Finland)");
+    /// empty = leave it alone. Changing it applies to the current meeting right away.
+    /// </summary>
+    public string CaptionLanguage
+    {
+        get => _captionLanguage;
+        set
+        {
+            value = value?.Trim() ?? "";
+            if (value == _captionLanguage) return;
+            _captionLanguage = value;
+            _languageChanged = true;
+        }
+    }
 
     /// <summary>Raised on the background capture thread roughly once per second.</summary>
     public event Action<CaptureSnapshot>? SnapshotTaken;
@@ -185,16 +225,33 @@ public sealed class TeamsCaptionReader : IDisposable
                 Log.Write("Captions region disappeared (captions turned off or meeting ended).");
                 _captionsContainer = null;
             }
+            catch (COMException)
+            {
+                // Teams rebuilt the captions panel (it does when the spoken language changes). Only the
+                // panel is gone, not the meeting: look for the new one right away.
+                Log.Write("Captions region was rebuilt by Teams; looking for it again.");
+                _captionsContainer = null;
+                _captionsRebuiltAt = now;
+                _lastFullScan = DateTime.MinValue;
+            }
         }
 
         bool inMeeting = _hangupButton != null || _captionsContainer != null;
         UpdateMeetingState(inMeeting, now);
 
-        if (inMeeting && _captionsContainer == null && AutoEnableCaptions)
+        if (inMeeting && _captionsContainer == null && AutoEnableCaptions && now - _captionsRebuiltAt > CaptionsRebuildGrace)
             MaybeAutoEnableCaptions(now);
 
+        if (_languageChanged)
+        {
+            _languageChanged = false;
+            ResetLanguageAttempts();
+        }
+        if (_captionsContainer != null && _captionLanguage.Length > 0)
+            MaybeSetCaptionLanguage(now);
+
         SnapshotTaken?.Invoke(new CaptureSnapshot(true, inMeeting, _captionsContainer != null,
-            inMeeting ? _meetingTitle : "", captions, _meetingKey));
+            inMeeting ? _meetingTitle : "", captions, _meetingKey, inMeeting ? _participants : []));
     }
 
     private void UpdateMeetingState(bool inMeeting, DateTime now)
@@ -203,6 +260,7 @@ public sealed class TeamsCaptionReader : IDisposable
         {
             _meetingDetectedAt = now;
             _autoEnableAttempts = 0;
+            ResetLanguageAttempts();
             Log.Write($"Meeting detected: '{_meetingTitle}'.");
         }
         else if (!inMeeting && _wasInMeeting)
@@ -219,6 +277,7 @@ public sealed class TeamsCaptionReader : IDisposable
         _captionsContainer = null;
         _meetingDocument = null;
         _meetingWindow = IntPtr.Zero;
+        _participants = [];
     }
 
     // --- Locating Teams ----------------------------------------------------------------------
@@ -282,7 +341,7 @@ public sealed class TeamsCaptionReader : IDisposable
             {
                 tree = ToNode(root.GetUpdatedCache(_subtreeRequest));
             }
-            catch (ElementNotAvailableException)
+            catch (Exception ex) when (ex is ElementNotAvailableException or COMException)
             {
                 _lastWindowRefresh = DateTime.MinValue;
                 continue;
@@ -302,6 +361,7 @@ public sealed class TeamsCaptionReader : IDisposable
                 Document = root,
                 Hangup = hangup,
                 Captions = container,
+                Participants = FindParticipants(tree),
             };
             candidates.Add(candidate);
             if (candidate.OnHold && _reportedOnHold.Add(candidate.Title))
@@ -337,12 +397,14 @@ public sealed class TeamsCaptionReader : IDisposable
         {
             _meetingKey++;
             _autoEnableAttempts = 0;
+            ResetLanguageAttempts();
             _meetingDetectedAt = DateTime.UtcNow;
             Log.Write($"Now following meeting '{chosen.Title}' (was '{_meetingTitle}').");
         }
 
         var document = (AutomationElement)chosen.Document!;
         _meetingDocument = document;
+        _participants = chosen.Participants;
         _meetingWindow = chosen.Window;
         _meetingTitle = chosen.Title;
         var hangupNode = chosen.Hangup as SourceNode;
@@ -385,6 +447,21 @@ public sealed class TeamsCaptionReader : IDisposable
             return null;
         }
     }
+
+    private const string ParticipantTileSuffix = "Context menu is available";
+
+    /// <summary>
+    /// Names of the people in the meeting's video tiles. Teams names each tile
+    /// "Jane Doe, Has control of production tools, muted, Context menu is available": the person's
+    /// name comes first. Large meetings only show some tiles; caption speakers add the rest.
+    /// </summary>
+    internal static List<string> FindParticipants(UiNode tree) =>
+        tree.Descendants()
+            .Where(n => n.ControlType == "MenuItem" && n.Name.EndsWith(ParticipantTileSuffix, StringComparison.OrdinalIgnoreCase))
+            .Select(n => n.Name.Split(',')[0].Trim())
+            .Where(name => name.Length > 0 && !name.Equals(ParticipantTileSuffix, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private static SourceNode? FindHangup(UiNode tree) =>
         tree.Descendants().OfType<SourceNode>().FirstOrDefault(n =>
@@ -464,6 +541,7 @@ public sealed class TeamsCaptionReader : IDisposable
         _autoEnableAttempts++;
         _lastAutoEnableAttempt = now;
         Log.Write($"Trying to turn on live captions (attempt {_autoEnableAttempts}).");
+        var previousForeground = Native.GetForegroundWindow();
         try
         {
             var doc = _meetingDocument;
@@ -490,6 +568,22 @@ public sealed class TeamsCaptionReader : IDisposable
         {
             Log.Write($"Auto-enable failed: {ex.GetType().Name} {ex.Message}");
         }
+        finally
+        {
+            GiveFocusBack(previousForeground);
+        }
+    }
+
+    /// <summary>
+    /// Pressing Teams' controls brings Teams to the front; put back the window you were working in.
+    /// Nothing to do if you were in Teams already.
+    /// </summary>
+    private static void GiveFocusBack(IntPtr previous)
+    {
+        if (previous == IntPtr.Zero || Native.GetForegroundWindow() == previous) return;
+        Native.GetWindowThreadProcessId(previous, out var pid);
+        if (TeamsProcessIds().Contains(pid)) return;
+        Native.RestoreForeground(previous);
     }
 
     private bool TryToolbarCaptionsButton(AutomationElement doc)
@@ -699,17 +793,244 @@ public sealed class TeamsCaptionReader : IDisposable
         throw new InvalidOperationException($"Element '{e.Current.Name}' can't be clicked via UI Automation.");
     }
 
-    private static void CloseMenu(AutomationElement more)
+    private static void CloseMenu(AutomationElement? trigger)
     {
+        if (trigger == null) return;
         try
         {
-            if (more.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var ec) &&
+            if (trigger.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var ec) &&
                 ((ExpandCollapsePattern)ec).Current.ExpandCollapseState == ExpandCollapseState.Expanded)
                 ((ExpandCollapsePattern)ec).Collapse();
         }
+        catch (ElementNotAvailableException)
+        {
+            // The menu closed by itself (e.g. after an item was chosen).
+        }
         catch (Exception ex)
         {
-            Log.Write($"Could not close the More menu: {ex.Message}");
+            Log.Write($"Could not close a Teams menu: {ex.Message}");
+        }
+    }
+
+    // --- Caption language ---------------------------------------------------------------------
+
+    private void ResetLanguageAttempts()
+    {
+        _languageAttempts = 0;
+        _languageDone = false;
+        _lastLanguageAttempt = DateTime.MinValue;
+    }
+
+    /// <summary>Sets the meeting spoken language once captions are showing, retrying a few times.</summary>
+    private void MaybeSetCaptionLanguage(DateTime now)
+    {
+        if (_languageDone || _meetingDocument == null || _languageAttempts >= MaxLanguageAttempts) return;
+        if (now - _lastLanguageAttempt < LanguageRetry) return;
+
+        _languageAttempts++;
+        _lastLanguageAttempt = now;
+        var wanted = _captionLanguage;
+        var previousForeground = Native.GetForegroundWindow();
+        try
+        {
+            _languageDone = TrySetSpokenLanguage(_meetingDocument, wanted);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Caption language: failed ({ex.GetType().Name}: {ex.Message}).");
+        }
+        finally
+        {
+            GiveFocusBack(previousForeground);
+        }
+        if (!_languageDone && _languageAttempts >= MaxLanguageAttempts)
+            Log.Write($"Caption language: gave up setting '{wanted}'.");
+    }
+
+    /// <summary>
+    /// Live Captions > Caption settings > Meeting spoken language > the wanted language.
+    /// Returns true once Teams shows the wanted language. A problem that retrying won't fix (no such
+    /// language, not allowed to change it) uses up the remaining attempts.
+    /// </summary>
+    private bool TrySetSpokenLanguage(AutomationElement doc, string wanted)
+    {
+        var gear = FindById(doc, CaptionSettingsButtonId);
+        if (gear == null)
+        {
+            Log.Write("Caption language: the caption settings button wasn't found.");
+            return false;
+        }
+
+        AutomationElement? item = null;
+        string current, chosen;
+        IReadOnlySet<string> buttonsBefore;
+        bool pressed = false;
+        try
+        {
+            Activate(gear);
+            item = WaitFor(() => FindSpokenLanguageItem(doc));
+            if (item == null)
+            {
+                Log.Write("Caption language: no 'Meeting spoken language' in the caption settings " +
+                          "(your organization may let only organizers or presenters change it).");
+                _languageAttempts = MaxLanguageAttempts;
+                return false;
+            }
+
+            current = SpokenLanguage.CurrentFromMenuItem(item.Current.Name);
+            if (SpokenLanguage.Matches(current, wanted))
+            {
+                Log.Write($"Caption language is already {current}.");
+                return true;
+            }
+            if (!item.Current.IsEnabled)
+            {
+                Log.Write($"Caption language: Teams doesn't let you change the spoken language here (it is {current}).");
+                _languageAttempts = MaxLanguageAttempts;
+                return false;
+            }
+
+            Activate(item);
+            var options = WaitFor(() => LanguageOptions(doc) is { Count: > 0 } found ? found : null) ?? [];
+            var choice = SpokenLanguage.Pick(options, o => o.Current.Name, wanted);
+            if (choice == null)
+            {
+                int similar = options.Count(o => SpokenLanguage.Matches(o.Current.Name, wanted));
+                Log.Write(similar > 1
+                    ? $"Caption language: '{wanted}' matches {similar} languages in Teams; pick one with its region, e.g. '{options.First(o => SpokenLanguage.Matches(o.Current.Name, wanted)).Current.Name}'."
+                    : $"Caption language: Teams has no '{wanted}' (it lists {options.Count} languages, e.g. '{options.FirstOrDefault()?.Current.Name}').");
+                _languageAttempts = MaxLanguageAttempts;
+                return false;
+            }
+
+            chosen = choice.Current.Name;
+            buttonsBefore = ButtonKeys(doc);
+            Press(choice);
+            pressed = true;
+            _captionsRebuiltAt = DateTime.UtcNow; // Teams is about to rebuild the captions panel
+            Log.Write($"Caption language: chose {chosen} (was {current}).");
+        }
+        finally
+        {
+            // Leave the menus alone once a language is chosen: Teams closes them and opens its
+            // confirmation, and collapsing them at that moment can dismiss the confirmation.
+            if (!pressed)
+            {
+                Thread.Sleep(300);
+                CloseMenu(item);
+                CloseMenu(gear);
+            }
+        }
+
+        // Once Teams' confirmation is answered the change goes through (it takes Teams a few seconds
+        // to show it), so don't open the menu again just to check: one menu per change is enough.
+        if (ConfirmIfAsked(doc, buttonsBefore))
+        {
+            Log.Write($"Caption language set to {chosen} (confirmed in Teams).");
+            return true;
+        }
+
+        // No confirmation recognized: check that Teams took the change. Teams takes a few seconds
+        // to apply it (measured: over 2 s).
+        string? now = null;
+        for (int check = 0; check < 3; check++)
+        {
+            Thread.Sleep(2500);
+            now = ReadSpokenLanguage(doc, gear);
+            if (now != null && SpokenLanguage.Matches(now, wanted))
+            {
+                Log.Write($"Caption language set to {now}.");
+                return true;
+            }
+        }
+        Log.Write($"Caption language: Teams still shows '{now ?? "?"}' after choosing {chosen}.");
+        return false;
+    }
+
+    /// <summary>The spoken language Teams shows now (opens and closes the caption settings menu).</summary>
+    private static string? ReadSpokenLanguage(AutomationElement doc, AutomationElement gear)
+    {
+        try
+        {
+            CloseMenu(gear); // Activate does nothing on a menu Teams still reports as open
+            Thread.Sleep(200);
+            Activate(gear);
+            var item = WaitFor(() => FindSpokenLanguageItem(doc));
+            return item == null ? null : SpokenLanguage.CurrentFromMenuItem(item.Current.Name);
+        }
+        catch (ElementNotAvailableException)
+        {
+            return null;
+        }
+        finally
+        {
+            CloseMenu(gear);
+        }
+    }
+
+    /// <summary>
+    /// Teams asks before changing the language for everyone. Presses a confirm-like button that
+    /// appeared after the choice; logs the new buttons when none of them looks like one.
+    /// </summary>
+    /// <returns>True if a confirm button was pressed.</returns>
+    private static bool ConfirmIfAsked(AutomationElement doc, IReadOnlySet<string> buttonsBefore)
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            Thread.Sleep(300);
+            var added = doc.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+                .Cast<AutomationElement>()
+                .Where(b => !buttonsBefore.Contains(KeyOf(b)))
+                .ToList();
+            if (added.Count == 0) continue;
+
+            var confirm = added.FirstOrDefault(b =>
+                ConfirmNames.Any(n => b.Current.Name.Equals(n, StringComparison.OrdinalIgnoreCase)));
+            if (confirm != null)
+            {
+                Log.Write($"Caption language: pressed '{confirm.Current.Name}' in Teams' confirmation.");
+                Press(confirm);
+                return true;
+            }
+            Log.Write("Caption language: Teams showed new buttons, none of them a known confirm button: " +
+                      string.Join(", ", added.Select(b => $"'{b.Current.Name}' [{b.Current.AutomationId}]")));
+            return false;
+        }
+        return false;
+    }
+
+    private static IReadOnlySet<string> ButtonKeys(AutomationElement doc) =>
+        doc.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+            .Cast<AutomationElement>().Select(KeyOf).ToHashSet();
+
+    private static string KeyOf(AutomationElement e) => string.Join(".", e.GetRuntimeId());
+
+    private static AutomationElement? FindSpokenLanguageItem(AutomationElement doc) =>
+        doc.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem))
+            .Cast<AutomationElement>()
+            .FirstOrDefault(e => SpokenLanguage.IsMenuItem(e.Current.Name));
+
+    /// <summary>The radio items of the open "Meeting spoken language" submenu.</summary>
+    private static List<AutomationElement> LanguageOptions(AutomationElement doc)
+    {
+        var submenu = doc.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Menu))
+            .Cast<AutomationElement>()
+            .FirstOrDefault(e => SpokenLanguage.IsMenuItem(e.Current.Name));
+        if (submenu == null) return [];
+        return submenu.FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton))
+            .Cast<AutomationElement>().ToList();
+    }
+
+    /// <summary>Polls for up to ~2 s, for menus that are still opening.</summary>
+    private static T? WaitFor<T>(Func<T?> find) where T : class
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            var found = find();
+            if (found != null || attempt >= 10) return found;
+            Thread.Sleep(200);
         }
     }
 

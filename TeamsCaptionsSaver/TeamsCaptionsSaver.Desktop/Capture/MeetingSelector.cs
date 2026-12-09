@@ -8,6 +8,9 @@ internal sealed record MeetingCandidate(IntPtr Window, string Title, bool HasHan
 
     public object? Hangup { get; init; }
     public object? Captions { get; init; }
+
+    /// <summary>People in the meeting's video tiles.</summary>
+    public IReadOnlyList<string> Participants { get; init; } = [];
 }
 
 /// <summary>
