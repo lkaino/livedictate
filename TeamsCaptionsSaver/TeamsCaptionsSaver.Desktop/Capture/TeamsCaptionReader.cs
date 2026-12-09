@@ -58,6 +58,9 @@ public sealed class TeamsCaptionReader : IDisposable
 
     /// <summary>Changes whenever we start following a different meeting (e.g. one was put on hold).</summary>
     private int _meetingKey;
+
+    /// <summary>Key (RuntimeId) of <see cref="_hangupButton"/>, so a rescan doesn't look it up again.</summary>
+    private string? _hangupKey;
     private readonly HashSet<string> _reportedOnHold = [];
 
     /// <summary>Windows that showed a Leave button at the previous scan; null before the first scan.</summary>
@@ -78,11 +81,16 @@ public sealed class TeamsCaptionReader : IDisposable
 
     public TeamsCaptionReader()
     {
+        // Cached properties only, no live element references. With Full, every element of the tree
+        // (~1500 for a Teams window) gets a native UIA node, and System.Windows.Automation leaks a
+        // few hundred bytes of each one even after it is collected - with a scan every few seconds
+        // that grew to tens of GB over a week. The few elements we need to act on (Leave button,
+        // captions region) are looked up live by RuntimeId instead; see ToLive.
         _subtreeRequest = new CacheRequest
         {
             TreeScope = TreeScope.Subtree,
             TreeFilter = Automation.RawViewCondition,
-            AutomationElementMode = AutomationElementMode.Full,
+            AutomationElementMode = AutomationElementMode.None,
         };
         _subtreeRequest.Add(AutomationElement.NameProperty);
         _subtreeRequest.Add(AutomationElement.ClassNameProperty);
@@ -207,6 +215,7 @@ public sealed class TeamsCaptionReader : IDisposable
     private void ResetMeetingElements()
     {
         _hangupButton = null;
+        _hangupKey = null;
         _captionsContainer = null;
         _meetingDocument = null;
         _meetingWindow = IntPtr.Zero;
@@ -214,12 +223,25 @@ public sealed class TeamsCaptionReader : IDisposable
 
     // --- Locating Teams ----------------------------------------------------------------------
 
-    private static bool IsTeamsRunning() => Process.GetProcessesByName("ms-teams").Length > 0;
+    private static bool IsTeamsRunning() => TeamsProcessIds().Count > 0;
+
+    private static HashSet<uint> TeamsProcessIds()
+    {
+        var processes = Process.GetProcessesByName("ms-teams");
+        try
+        {
+            return processes.Select(p => (uint)p.Id).ToHashSet();
+        }
+        finally
+        {
+            foreach (var p in processes) p.Dispose();
+        }
+    }
 
     /// <summary>Finds the WebView2 render hosts inside every top-level Teams window.</summary>
     private static List<(IntPtr, AutomationElement, string)> FindTeamsDocuments()
     {
-        var teamsPids = Process.GetProcessesByName("ms-teams").Select(p => (uint)p.Id).ToHashSet();
+        var teamsPids = TeamsProcessIds();
         var results = new List<(IntPtr, AutomationElement, string)>();
         if (teamsPids.Count == 0) return results;
 
@@ -278,8 +300,8 @@ public sealed class TeamsCaptionReader : IDisposable
                 MeetingSelector.IsOnHold(tree))
             {
                 Document = root,
-                Hangup = hangup?.Source,
-                Captions = container?.Source,
+                Hangup = hangup,
+                Captions = container,
             };
             candidates.Add(candidate);
             if (candidate.OnHold && _reportedOnHold.Add(candidate.Title))
@@ -319,15 +341,48 @@ public sealed class TeamsCaptionReader : IDisposable
             Log.Write($"Now following meeting '{chosen.Title}' (was '{_meetingTitle}').");
         }
 
-        _meetingDocument = (AutomationElement?)chosen.Document;
+        var document = (AutomationElement)chosen.Document!;
+        _meetingDocument = document;
         _meetingWindow = chosen.Window;
         _meetingTitle = chosen.Title;
-        _hangupButton = (AutomationElement?)chosen.Hangup;
+        var hangupNode = chosen.Hangup as SourceNode;
+        if (hangupNode == null)
+        {
+            _hangupButton = null;
+            _hangupKey = null;
+        }
+        else if (_hangupButton == null || _hangupKey != hangupNode.Key)
+        {
+            _hangupButton = ToLive(document, hangupNode);
+            _hangupKey = _hangupButton == null ? null : hangupNode.Key;
+        }
         // Captions belong to one meeting window: never keep another window's captions.
         if (_captionsContainer == null || otherWindow)
         {
-            _captionsContainer = (AutomationElement?)chosen.Captions;
+            _captionsContainer = ToLive(document, chosen.Captions as SourceNode);
             if (_captionsContainer != null) Log.Write($"Captions region found in '{chosen.Title}'.");
+        }
+    }
+
+    /// <summary>
+    /// The live element behind a node of a cached (property-only) tree, found by its RuntimeId.
+    /// Null when it has gone since the scan, or the node has no RuntimeId.
+    /// </summary>
+    private static AutomationElement? ToLive(AutomationElement root, SourceNode? node)
+    {
+        if (node?.RuntimeId is not { Length: > 0 } id) return null;
+        try
+        {
+            if (Automation.Compare(root.GetRuntimeId(), id)) return root;
+            return root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.RuntimeIdProperty, id));
+        }
+        catch (ElementNotAvailableException)
+        {
+            return null;
+        }
+        catch (COMException)
+        {
+            return null;
         }
     }
 
@@ -706,10 +761,13 @@ public sealed class TeamsCaptionReader : IDisposable
 
     // --- UIA -> UiNode ------------------------------------------------------------------------
 
-    /// <summary>UiNode that remembers the live UIA element it was built from.</summary>
+    /// <summary>
+    /// UiNode that remembers the RuntimeId of the UIA element it was built from, so the live element
+    /// can be looked up (<see cref="ToLive"/>). It deliberately holds no element: see _subtreeRequest.
+    /// </summary>
     internal sealed class SourceNode : UiNode
     {
-        public object? Source { get; init; }
+        public int[]? RuntimeId { get; init; }
     }
 
     private static UiNode ToNode(AutomationElement e)
@@ -725,7 +783,7 @@ public sealed class TeamsCaptionReader : IDisposable
         var controlType = e.GetCachedPropertyValue(AutomationElement.ControlTypeProperty) as ControlType;
         return new SourceNode
         {
-            Source = e,
+            RuntimeId = runtimeId,
             Key = runtimeId == null ? Guid.NewGuid().ToString("N") : string.Join(".", runtimeId),
             Name = e.GetCachedPropertyValue(AutomationElement.NameProperty) as string ?? "",
             ClassName = e.GetCachedPropertyValue(AutomationElement.ClassNameProperty) as string ?? "",
