@@ -63,28 +63,17 @@ public static class ParticipantLanguagesWindow
         var view = CollectionViewSource.GetDefaultView(rows);
         var search = new TextBox
         {
-            Padding = new Thickness(4, 3, 4, 3),
-            Margin = new Thickness(0, 8, 0, 0),
+            Tag = "Search people or languages", // the theme shows Tag as the placeholder
+            Margin = new Thickness(0, 14, 0, 0),
             ToolTip = "Search by name or language, e.g. \"jori\" or \"finnish\". Several words must all match.",
         };
-        var searchHint = new TextBlock
-        {
-            Text = "🔍 Search people or languages",
-            Foreground = System.Windows.Media.Brushes.Gray,
-            Margin = new Thickness(7, 8, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-        };
-        var searchArea = new Grid();
-        searchArea.Children.Add(search);
-        searchArea.Children.Add(searchHint);
-        var shown = new TextBlock { Foreground = System.Windows.Media.Brushes.Gray, Margin = new Thickness(0, 4, 0, 0) };
+        var shown = new TextBlock { Margin = new Thickness(2, 6, 0, 0), Visibility = Visibility.Collapsed }.Styled("FaintText");
         void Refilter()
         {
-            searchHint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             view.Filter = search.Text.Trim().Length == 0 ? null : o => Matches((Row)o, search.Text);
             int count = view.Cast<object>().Count();
             shown.Text = search.Text.Trim().Length == 0 ? "" : $"Showing {count} of {rows.Count}";
+            shown.Visibility = shown.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         search.TextChanged += (_, _) => Refilter();
 
@@ -97,7 +86,6 @@ public static class ParticipantLanguagesWindow
             HeadersVisibility = DataGridHeadersVisibility.Column,
             SelectionMode = DataGridSelectionMode.Extended,
             Height = 320,
-            Margin = new Thickness(0, 8, 0, 8),
         };
         grid.Columns.Add(new DataGridTextColumn { Header = "Person", Binding = new Binding(nameof(Row.Person)), IsReadOnly = true, Width = new DataGridLength(180) });
         grid.Columns.Add(new DataGridTextColumn
@@ -111,36 +99,30 @@ public static class ParticipantLanguagesWindow
             Width = new DataGridLength(1, DataGridLengthUnitType.Star),
         });
 
-        var addBox = new ComboBox { IsEditable = true, Width = 170, ItemsSource = choices.ToList(), Margin = new Thickness(8, 0, 0, 0) };
-        var add = new Button { Content = "Add to selected", Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(4, 0, 0, 0) };
-        var remove = new Button { Content = "Remove selected", Padding = new Thickness(10, 3, 10, 3) };
-        var save = new Button { Content = "Save", IsDefault = true, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0) };
-        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0) };
-        var buttons = new DockPanel { LastChildFill = false };
-        var left = new StackPanel { Orientation = Orientation.Horizontal };
-        left.Children.Add(remove);
-        left.Children.Add(addBox);
-        left.Children.Add(add);
+        var addBox = new ComboBox { IsEditable = true, Width = 180, ItemsSource = choices.ToList(), ToolTip = "A language to add to everyone selected" };
+        var add = new Button { Content = "Add to selected" };
+        var remove = new Button { Content = "Remove selected" };
+        var save = new Button { Content = "Save", IsDefault = true, MinWidth = 84 }.Styled("PrimaryButton");
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 84 };
+        var buttons = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 18, 0, 0) };
+        var left = WindowTheme.ButtonRow(HorizontalAlignment.Left, remove, addBox, add);
         DockPanel.SetDock(left, Dock.Left);
         buttons.Children.Add(left);
-        var right = new StackPanel { Orientation = Orientation.Horizontal };
-        right.Children.Add(save);
-        right.Children.Add(cancel);
+        var right = WindowTheme.ButtonRow(save, cancel);
         DockPanel.SetDock(right, Dock.Right);
         buttons.Children.Add(right);
 
-        var panel = new StackPanel { Margin = new Thickness(14) };
+        var panel = new StackPanel { Margin = WindowTheme.DialogPadding };
         panel.Children.Add(new TextBlock
         {
             Text = rows.Count == 0
                 ? "No languages stored yet. They're added when you answer the caption language question in a meeting."
                 : $"{rows.Count} people. The caption language is chosen from what everyone in a meeting knows. " +
                   "Remove a person to be asked about them again.",
-            TextWrapping = TextWrapping.Wrap,
-        });
-        panel.Children.Add(searchArea);
+        }.Styled("CaptionText"));
+        panel.Children.Add(search);
         panel.Children.Add(shown);
-        panel.Children.Add(grid);
+        panel.Children.Add(new Border { Child = grid, Padding = new Thickness(4, 2, 4, 4), Margin = new Thickness(0, 8, 0, 0) }.Styled("CardBorder"));
         panel.Children.Add(buttons);
 
         var window = new Window

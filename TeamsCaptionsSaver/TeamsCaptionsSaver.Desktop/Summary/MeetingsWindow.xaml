@@ -1,0 +1,264 @@
+<Window x:Class="TeamsCaptionsSaver.Desktop.Summary.MeetingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Meetings" Width="980" Height="720" MinWidth="620" MinHeight="360"
+        Background="#161616" Foreground="#D4D4D4"
+        FontFamily="Segoe UI Variable Text, Segoe UI" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Ideal">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Muted" Color="#7A7A7A" />
+        <SolidColorBrush x:Key="Faint" Color="#565656" />
+        <SolidColorBrush x:Key="HeadingBrush" Color="#F2F2F2" />
+
+        <Style x:Key="Link" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#8A8A8A" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Foreground" Value="#E0E0E0" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="#3A3A3A" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Search box: a quiet field with a placeholder -->
+        <Style x:Key="Search" TargetType="TextBox">
+            <Setter Property="Foreground" Value="#D4D4D4" />
+            <Setter Property="CaretBrush" Value="#D4D4D4" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd" Background="#1F1F1F" BorderBrush="#2A2A2A" BorderThickness="1" CornerRadius="6" Padding="9,6">
+                            <Grid>
+                                <TextBlock x:Name="Hint" Text="Search meetings" Foreground="#565656" IsHitTestVisible="False" Visibility="Collapsed" />
+                                <ScrollViewer x:Name="PART_ContentHost" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter TargetName="Hint" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#3C3C3C" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Meeting rows: title, then date, time and length; a green dot when there's a summary -->
+        <Style x:Key="MeetingItem" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="10,7" Margin="0,0,0,1">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1D1D1D" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#262626" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="GroupHeader" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#6A6A6A" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Margin" Value="10,14,0,5" />
+        </Style>
+
+        <!-- Quiet dark menus -->
+        <Style TargetType="ContextMenu">
+            <Setter Property="Background" Value="#202020" />
+            <Setter Property="BorderBrush" Value="#333333" />
+            <Setter Property="Foreground" Value="#D4D4D4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="4">
+                            <StackPanel IsItemsHost="True" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#D4D4D4" />
+            <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Grid>
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="10,5,12,5">
+                                <DockPanel>
+                                    <TextBlock x:Name="Check" Text="✓" Width="18" Foreground="#9FCF8A" Visibility="Hidden" />
+                                    <TextBlock x:Name="Arrow" DockPanel.Dock="Right" Text="›" Margin="16,0,0,0"
+                                               Foreground="{StaticResource Muted}" Visibility="Collapsed" />
+                                    <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
+                            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsSubmenuOpen}" Placement="Right"
+                                   AllowsTransparency="True" Focusable="False" HorizontalOffset="2">
+                                <Border Background="#202020" BorderBrush="#333333" BorderThickness="1" CornerRadius="6" Padding="4">
+                                    <StackPanel IsItemsHost="True" />
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2E2E2E" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="HasItems" Value="True">
+                                <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource Faint}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="Separator">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Separator">
+                        <Border Height="1" Background="#333333" Margin="6,4" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Thin grey scrollbar -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="6" />
+            <Setter Property="MinWidth" Value="6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border x:Name="T" Background="#2C2C2C" CornerRadius="3" />
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="T" Property="Background" Value="#444444" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="320" MinWidth="220" />
+            <ColumnDefinition Width="1" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- The meetings -->
+        <DockPanel Margin="12,12,6,10">
+            <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Style="{StaticResource Search}" Margin="0,0,6,6" />
+            <TextBlock x:Name="CountText" DockPanel.Dock="Bottom" Foreground="{StaticResource Faint}" FontSize="11.5" Margin="10,8,0,0" />
+            <ListBox x:Name="MeetingList" Background="Transparent" BorderThickness="0" Padding="0,0,6,0"
+                     ItemContainerStyle="{StaticResource MeetingItem}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizingWhenGrouping="True">
+                <ListBox.GroupStyle>
+                    <GroupStyle>
+                        <GroupStyle.HeaderTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Name}" Style="{StaticResource GroupHeader}" />
+                            </DataTemplate>
+                        </GroupStyle.HeaderTemplate>
+                    </GroupStyle>
+                </ListBox.GroupStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel>
+                            <Ellipse DockPanel.Dock="Right" Width="6" Height="6" Fill="#9FCF8A" VerticalAlignment="Top" Margin="8,7,0,0"
+                                     Visibility="{Binding SummaryDot}" ToolTip="Has a summary" />
+                            <StackPanel>
+                                <TextBlock Text="{Binding Title}" FontSize="13.5" Foreground="#D4D4D4" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding Line}" FontSize="11.5" Foreground="#6A6A6A" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <Border Grid.Column="1" Background="#242424" />
+        <GridSplitter Grid.Column="1" Width="6" Margin="-3,0" HorizontalAlignment="Stretch" Background="Transparent" />
+
+        <!-- The selected meeting -->
+        <DockPanel Grid.Column="2" Margin="30,18,16,10">
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,14,0">
+                <StackPanel x:Name="Actions" DockPanel.Dock="Right" Orientation="Horizontal">
+                    <TextBlock x:Name="UnclearLink" FontSize="12" Margin="18,0,0,0" Cursor="Hand" Foreground="#B08A45"
+                               Visibility="Collapsed"
+                               ToolTip="Terms Claude couldn't make out from the captions. Click to correct them; they're remembered for the meeting's project." />
+                    <TextBlock x:Name="CopyLink" Text="Copy minutes" Style="{StaticResource Link}" Margin="18,0,0,0"
+                               ToolTip="Copy the summary as minutes: formatted for Outlook, Teams and Word, markdown elsewhere" />
+                    <TextBlock x:Name="SummarizeLink" Text="Summarize again" Style="{StaticResource Link}" Margin="18,0,0,0"
+                               ToolTip="Write the summary again from the transcript with the local Claude Code" />
+                    <TextBlock x:Name="TranscriptLink" Text="Transcript" Style="{StaticResource Link}" Margin="18,0,0,0"
+                               ToolTip="Open the transcript" />
+                    <TextBlock x:Name="FolderLink" Text="Folder" Style="{StaticResource Link}" Margin="18,0,0,0"
+                               ToolTip="Show the meeting's files in Explorer" />
+                </StackPanel>
+                <TextBlock x:Name="StatusText" Foreground="{StaticResource Faint}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,14,14">
+                <TextBlock x:Name="TitleText" FontFamily="Segoe UI Variable Display, Segoe UI" FontWeight="SemiBold" FontSize="22"
+                           Foreground="{StaticResource HeadingBrush}" TextWrapping="Wrap" />
+                <TextBlock x:Name="InfoText" Foreground="#7A7A7A" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap" />
+                <TextBlock x:Name="ProjectLink" Style="{StaticResource Link}" FontSize="12.5" Margin="0,3,0,0" HorizontalAlignment="Left"
+                           ToolTip="The meeting's project: its notes and documentation help Claude get names and terms right. Click to change it." />
+            </StackPanel>
+
+            <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Padding="0,0,14,0">
+                <StackPanel>
+                    <ContentControl x:Name="SummaryHost" />
+                    <!-- No summary yet -->
+                    <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" Margin="0,24,0,0" HorizontalAlignment="Left">
+                        <TextBlock x:Name="EmptyText" Text="No summary yet." Foreground="#7A7A7A" FontSize="14" />
+                        <Border x:Name="SummarizeButton" Background="#232323" BorderBrush="#333333" BorderThickness="1" CornerRadius="6"
+                                Padding="14,7" Margin="0,14,0,0" HorizontalAlignment="Left" Cursor="Hand">
+                            <TextBlock x:Name="SummarizeButtonText" Text="Summarize with Claude" Foreground="#E0E0E0" FontSize="13" />
+                        </Border>
+                        <TextBlock x:Name="CostText" Foreground="{StaticResource Faint}" FontSize="11.5" Margin="0,8,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="NoteText" Foreground="{StaticResource Faint}" FontSize="11.5" FontStyle="Italic"
+                               Margin="0,22,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
+</Window>

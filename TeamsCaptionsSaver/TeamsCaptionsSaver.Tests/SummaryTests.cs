@@ -193,4 +193,39 @@ public class SummaryTests
         var reply = ClaudeSession.ParseResult("""{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}""");
         Assert.True(reply!.IsError);
     }
+
+    [Fact]
+    public void FinalTurn_AsksForMinutes()
+    {
+        var turn = SummaryPrompt.FinalTurn("[10:00:00] A: bye", lookupsAllowed: true);
+        Assert.StartsWith("New captions:\n[10:00:00] A: bye", turn);
+        Assert.Contains("write MINUTES only", turn);
+        Assert.Contains("lookups are allowed", turn);
+        Assert.DoesNotContain("lookups", SummaryPrompt.FinalTurn("", lookupsAllowed: false));
+    }
+
+    [Fact]
+    public void System_DescribesMinutesAndGarbledCaptions()
+    {
+        var prompt = SummaryPrompt.System("Finnish", null);
+        Assert.Contains("===MINUTES===", prompt);
+        Assert.Contains("## Purpose", prompt);
+        Assert.Contains("[[sika toki]]", prompt);
+    }
+
+    [Fact]
+    public void Parse_MinutesAreTheWholeMeetingSummary()
+    {
+        var reply = SummaryReply.Parse("===MINUTES===\n## Purpose\nSettle the delays.");
+        Assert.Null(reply.Recent);
+        Assert.Equal("## Purpose\nSettle the delays.", reply.Overall);
+    }
+
+    [Fact]
+    public void Reworded_lines_are_not_new_but_new_points_are()
+    {
+        const string before = "### Topics\n- **PSI modules**: naming differs between modules; copying other modules hasn't helped";
+        const string after = "### Topics\n- **PSI modules**: naming differs between the modules; copying other modules has not helped\n- **Guidelines**: Sakari wants unwritten conventions documented";
+        Assert.Equal([2], Markdown.Changed(before, after).Order());
+    }
 }

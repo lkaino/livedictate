@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using System.Windows.Threading;
+using TeamsCaptionsSaver.Desktop.Audio;
 using TeamsCaptionsSaver.Desktop.Models;
 
 namespace TeamsCaptionsSaver.Desktop.Summary;
@@ -26,6 +27,7 @@ internal sealed class MeetingSummarizer : IDisposable
     private ClaudeSession? _claude;
     private SummaryWindow? _window;
     private IReadOnlyList<CaptionEntry> _entries = [];
+    private readonly Func<IReadOnlyList<AudioPart>> _audioParts;
     private bool _inMeeting;
     private bool _active; // summarizing this meeting (on, and the window not closed)
     private bool _busy;
@@ -34,16 +36,23 @@ internal sealed class MeetingSummarizer : IDisposable
     private DateTime _retryAt = DateTime.MinValue;
     private string? _recent, _overall;
     private string _title = "";
+    private DateTime _startedAt = DateTime.Now;
     private Project? _project;
     private bool _projectDetected;
+    private bool _projectPicked; // chosen in the window for this meeting
     private string? _sessionKey; // what the Claude conversation was started with: model, project
     private int _generation; // bumped per meeting, so a late answer from the last one is dropped
     private int _totalIn, _totalCached, _totalOut, _updates;
+    private readonly List<TermFix> _pendingCorrections = []; // made since the last message to Claude
+    private readonly List<SummaryNote> _meetingNotes = []; // the user's corrections to this meeting's summary
+    private readonly List<SummaryNote> _pendingNotes = []; // not yet told to the current Claude conversation
 
-    public MeetingSummarizer(AppSettings settings, Func<string?> meetingLanguage)
+    /// <param name="audioParts">The meeting's audio files so far, to listen to where a term was said.</param>
+    public MeetingSummarizer(AppSettings settings, Func<string?> meetingLanguage, Func<IReadOnlyList<AudioPart>> audioParts)
     {
         _settings = settings;
         _meetingLanguage = meetingLanguage;
+        _audioParts = audioParts;
         _timer.Tick += (_, _) => OnTick();
         _timer.Start();
     }
@@ -69,8 +78,12 @@ internal sealed class MeetingSummarizer : IDisposable
         _generation++;
         _inMeeting = true;
         _title = title;
+        _startedAt = DateTime.Now;
         _project = Project.Detect(title, _settings.Projects);
         _projectDetected = _project != null;
+        _projectPicked = false;
+        _meetingNotes.Clear();
+        _pendingNotes.Clear();
         if (_project != null) Log.Write($"Meeting summary: the meeting looks like project {_project.Name}.");
         StopClaude();
         _feed.Reset();
@@ -87,22 +100,123 @@ internal sealed class MeetingSummarizer : IDisposable
 
     /// <summary>
     /// The meeting ended: one last update with everything, saved to <paramref name="savePath"/> (if given),
-    /// then the Claude conversation ends.
+    /// then the Claude conversation ends and the window closes (Show summary brings it back).
     /// </summary>
     public async void MeetingEnded(string? savePath)
     {
         _inMeeting = false;
-        if (!_active) return;
+        bool wasActive = _active;
         _active = false;
         int generation = _generation;
-        // Wait for an update that's under way, then the final one.
-        while (_busy) await Task.Delay(500);
-        if (generation != _generation) return;
-        if (_feed.HasSentAnything || _entries.Count > 0) await Update(overall: true, everything: true, manual: false);
-        if (generation != _generation) return;
-        StopClaude();
+        if (wasActive)
+        {
+            // Wait for an update that's under way, then the final one.
+            while (_busy) await Task.Delay(500);
+            if (generation != _generation) return;
+            if (_feed.HasSentAnything || _entries.Count > 0) await Update(overall: true, everything: true, manual: false, final: true);
+            if (generation != _generation) return; // the next meeting has started meanwhile
+            StopClaude();
+            if (savePath != null && (_overall != null || _recent != null)) Save(savePath);
+        }
         _window?.ShowStatus("Meeting ended", detail: Totals());
-        if (savePath != null && (_overall != null || _recent != null)) Save(savePath);
+        if (_window is { IsVisible: true })
+        {
+            SaveBounds();
+            _window.Hide();
+        }
+    }
+
+    /// <summary>
+    /// Summarizes the transcript shown now from the start, in a meeting or after it, and shows the window.
+    /// Outside a meeting it starts over, so a different transcript doesn't mix with the last one.
+    /// </summary>
+    public void SummarizeNow(string title, DateTime startedAt)
+    {
+        if (!_inMeeting)
+        {
+            _generation++;
+            StopClaude();
+            _feed.Reset();
+            _recent = _overall = null;
+            _totalIn = _totalCached = _totalOut = _updates = 0;
+            _title = title;
+            _startedAt = startedAt;
+            if (_project == null || !_projectDetected)
+            {
+                _project = Project.Detect(title, _settings.Projects);
+                _projectDetected = _project != null;
+            }
+            _window?.Clear();
+            _window?.ShowProject(_project?.Name, _projectDetected);
+        }
+        Show();
+        _ = Update(overall: true, everything: true, manual: true);
+    }
+
+    /// <summary>The project chosen in the window for this meeting ("" = none), or null if it wasn't.</summary>
+    public string? PickedProject => _projectPicked ? _project?.Name ?? "" : null;
+
+    /// <summary>The minutes: the meeting's title and date, its project and the whole-meeting summary.</summary>
+    public string? MinutesMarkdown() =>
+        _overall == null ? null : Minutes.Markdown(_title, _startedAt, _project?.Name, _overall, Participants());
+
+    private List<string> Participants() =>
+        _entries.Select(e => e.Speaker).Where(s => s.Trim().Length > 0).Distinct().ToList();
+
+    /// <summary>
+    /// Asks what the unclear terms mean, remembers the answers for the meeting's project, fixes the
+    /// summary shown, and tells Claude with the next captions.
+    /// </summary>
+    private void CorrectTerms(IReadOnlyList<string> heard, bool selected = false)
+    {
+        if (heard.Count == 0) return;
+        var fixes = TermsDialog.Ask(_window, heard, UnclearTerms.WhereFor(_project),
+            selected ? "What should this say? It's corrected wherever it appears in the summary:" : null,
+            MeetingAudio.Live(_entries, _audioParts()));
+        if (fixes is not { Count: > 0 }) return;
+        UnclearTerms.Remember(UnclearTerms.ListFor(_settings, _project), fixes);
+        _settings.Save();
+        _pendingCorrections.AddRange(fixes);
+        Log.Write($"Corrected {fixes.Count} term(s) for {UnclearTerms.WhereFor(_project)}: " +
+                  string.Join(", ", fixes.Select(f => $"{f.Heard} -> {f.Correct}")));
+        var recent = _recent == null ? null : UnclearTerms.ApplyEverywhere(_recent, fixes);
+        var overall = _overall == null ? null : UnclearTerms.ApplyEverywhere(_overall, fixes);
+        _recent = recent;
+        _overall = overall;
+        _window?.ShowSummary(recent, overall, _settings.SummaryRecentMinutes);
+    }
+
+    /// <summary>
+    /// A correction in the user's words: Claude gets it with an immediate update that rewrites the whole
+    /// summary, and keeps following it for the rest of the meeting.
+    /// </summary>
+    private void Suggest(string quote)
+    {
+        var note = TermsDialog.Suggest(_window, quote);
+        if (note == null) return;
+        var item = new SummaryNote(quote, note);
+        _meetingNotes.Add(item);
+        _pendingNotes.Add(item);
+        Log.Write($"Summary correction: {note}");
+        if (_busy)
+        {
+            _window?.ShowStatus("Correction noted: it goes with the next update");
+            return;
+        }
+        _window?.ShowStatus("Applying your correction…");
+        _ = Update(overall: true, everything: true, manual: true, final: !_inMeeting && _overall != null && _recent == null);
+    }
+
+    private void CopyMinutes()
+    {
+        var markdown = MinutesMarkdown();
+        if (markdown == null)
+        {
+            _window?.ShowStatus("No minutes yet");
+            return;
+        }
+        if (Minutes.CopyToClipboard(markdown)) _window?.ShowStatus("Minutes copied", detail: "Paste into Outlook, Teams or Word for headings and bullets, or anywhere as markdown.");
+        else _window?.ShowStatus("Couldn't copy: the clipboard is busy. Try again.", error: true);
     }
 
     /// <summary>Shows the window and summarizes the meeting (again, if you had closed it).</summary>
@@ -125,6 +239,11 @@ internal sealed class MeetingSummarizer : IDisposable
             _window.ProjectPicked += PickProject;
             _window.ShowProject(_project?.Name, _projectDetected);
             _window.UpdateRequested += () => _ = Update(overall: true, everything: true, manual: true);
+            _window.CopyRequested += CopyMinutes;
+            _window.UnclearClicked += term => CorrectTerms([term]);
+            _window.TermCorrectionRequested += term => CorrectTerms([term], selected: true);
+            _window.SuggestionRequested += Suggest;
+            _window.CorrectUnclearRequested += () => CorrectTerms(UnclearTerms.Find(_recent, _overall));
             _window.TopmostChanged += topmost =>
             {
                 _settings.SummaryTopmost = topmost;
@@ -151,6 +270,7 @@ internal sealed class MeetingSummarizer : IDisposable
         if (project == _project) return;
         _project = project;
         _projectDetected = false;
+        _projectPicked = true;
         _window?.ShowProject(_project?.Name, false);
         Log.Write($"Meeting summary: project set to {_project?.Name ?? "none"}.");
         if (_feed.HasSentAnything && !_busy)
@@ -168,7 +288,8 @@ internal sealed class MeetingSummarizer : IDisposable
         _ = Update(overall: _overall == null || now - _lastOverall >= OverallEvery, everything: false, manual: false);
     }
 
-    private async Task Update(bool overall, bool everything, bool manual)
+    /// <param name="final">The meeting has ended: the full minutes instead of the live summary.</param>
+    private async Task Update(bool overall, bool everything, bool manual, bool final = false)
     {
         if (_busy) return;
         if (!ClaudeFound(out var path))
@@ -191,7 +312,10 @@ internal sealed class MeetingSummarizer : IDisposable
             {
                 // A new conversation knows nothing yet: it gets the whole meeting so far.
                 _feed.Reset();
-                _claude = ClaudeSession.Start(path, model, SummaryPrompt.System(language, _project), docs);
+                _claude = ClaudeSession.Start(path, model, SummaryPrompt.System(language, _project, UnclearTerms.Known(_settings, _project), _settings.MinutesLength, _settings.MinutesInstructions), docs);
+                _pendingCorrections.Clear(); // the system prompt has them all
+                _pendingNotes.Clear();
+                _pendingNotes.AddRange(_meetingNotes); // a new conversation hasn't heard them
                 _sessionKey = key;
                 Log.Write($"Meeting summary: started Claude Code ({model}{(_project != null ? $", project {_project.Name}" : "")}{(docs != null ? ", with its documentation" : "")}).");
             }
@@ -207,13 +331,30 @@ internal sealed class MeetingSummarizer : IDisposable
             }
 
             // Documentation only with the whole-meeting summary (every few minutes), to keep lookups rare.
+            var corrections = _pendingCorrections.ToList();
+            var notes = _pendingNotes.ToList();
             var reply = await _claude.SendAsync(
-                SummaryPrompt.Turn(captions, now, _settings.SummaryRecentMinutes, overall, lookupsAllowed: overall && docs != null),
+                final
+                    ? SummaryPrompt.FinalTurn(captions, lookupsAllowed: docs != null, corrections, notes)
+                    : SummaryPrompt.Turn(captions, now, _settings.SummaryRecentMinutes, overall, lookupsAllowed: overall && docs != null, corrections, notes),
                 AnswerTimeout);
+            _pendingCorrections.RemoveAll(corrections.Contains);
+            _pendingNotes.RemoveAll(notes.Contains);
             if (generation != _generation) return;
             if (reply.IsError) throw new InvalidOperationException(reply.Text);
 
             var parsed = SummaryReply.Parse(reply.Text);
+            // A term the user has corrected before is fixed even if Claude still marks it unclear.
+            var known = UnclearTerms.Known(_settings, _project);
+            parsed = new SummaryReply(
+                parsed.Recent == null ? null : UnclearTerms.Apply(parsed.Recent, known),
+                parsed.Overall == null ? null : UnclearTerms.Apply(parsed.Overall, known));
+            if (final)
+            {
+                // The minutes replace the live summary; an answer without the marker line is the minutes too.
+                parsed = new SummaryReply(null, parsed.Overall ?? parsed.Recent);
+                if (parsed.Overall != null) _recent = null;
+            }
             if (parsed.Recent != null) _recent = parsed.Recent;
             if (parsed.Overall != null)
             {
@@ -253,7 +394,7 @@ internal sealed class MeetingSummarizer : IDisposable
 
     private static string Percent(int part, int whole) => whole == 0 ? "0%" : $"{100.0 * part / whole:0}%";
 
-    private static string Friendly(string message) =>
+    internal static string Friendly(string message) =>
         message.Contains("Not logged in", StringComparison.OrdinalIgnoreCase) || message.Contains("/login", StringComparison.OrdinalIgnoreCase)
             ? "Claude Code isn't signed in. In a terminal, run: claude auth login"
             : message.Trim().Length > 0 ? message.Trim() : "unknown error";
@@ -271,14 +412,9 @@ internal sealed class MeetingSummarizer : IDisposable
     {
         try
         {
-            var sb = new StringBuilder();
-            sb.AppendLine($"# Summary: {_title}").AppendLine();
-            if (_project != null) sb.AppendLine($"Project: {_project.Name}").AppendLine();
-            if (_overall != null) sb.AppendLine("## The meeting").AppendLine().AppendLine(_overall).AppendLine();
-            if (_recent != null) sb.AppendLine("## The last minutes").AppendLine().AppendLine(_recent).AppendLine();
-            sb.AppendLine($"_Written by Claude ({_settings.SummaryModel}) from the live captions; may contain mistakes._");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, sb.ToString());
+            File.WriteAllText(path, Minutes.SummaryFile(_title, _startedAt, _project?.Name, _overall, _recent,
+                $"Written by Claude ({_settings.SummaryModel}) from the live captions; may contain mistakes.", Participants()));
             Log.Write($"Meeting summary saved: {Path.GetFileName(path)}");
         }
         catch (Exception ex)

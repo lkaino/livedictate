@@ -129,6 +129,12 @@
         <DockPanel DockPanel.Dock="Bottom" Margin="0,8,8,0">
             <TextBlock x:Name="UpdateLink" DockPanel.Dock="Right" Text="Update" Style="{StaticResource Link}" FontSize="11.5"
                        ToolTip="Send the latest captions now and rewrite the whole summary" />
+            <TextBlock x:Name="CopyLink" DockPanel.Dock="Right" Text="Copy minutes" Style="{StaticResource Link}" FontSize="11.5"
+                       Margin="0,0,16,0"
+                       ToolTip="Copy the meeting so far as minutes: formatted for Outlook, Teams and Word, markdown elsewhere" />
+            <TextBlock x:Name="UnclearLink" DockPanel.Dock="Right" FontSize="11.5" Margin="0,0,16,0" Cursor="Hand"
+                       Foreground="#B08A45" Visibility="Collapsed"
+                       ToolTip="Terms Claude couldn't make out from the captions. Click to correct them; they're remembered for the project." />
             <TextBlock x:Name="StatusText" Foreground="{StaticResource Faint}" FontSize="11.5"
                        TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
         </DockPanel>

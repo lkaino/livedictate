@@ -1,0 +1,568 @@
+<Window x:Class="TeamsCaptionsSaver.Desktop.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings" Width="760" Height="560" MinWidth="620" MinHeight="400"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize"
+        Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal"
+        Closing="OnClosing">
+    <Window.Resources>
+        <!-- Every control in a settings row sits in a column this wide, so they line up on every page. -->
+        <GridLength x:Key="ControlColumn">248</GridLength>
+        <SolidColorBrush x:Key="DividerBrush" Color="#242424" />
+        <SolidColorBrush x:Key="MeterTrackBrush" Color="#2A2A2A" />
+
+        <!-- Left navigation: quiet text items, the selected one on a slightly lighter surface. -->
+        <Style x:Key="NavItem" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="12,8" Margin="0,0,0,2">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource SurfaceBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource TextStrongBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
+                                <Setter TargetName="Bd" Property="Padding" Value="11,7" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- On/off settings: a small switch on the right of the row. -->
+        <Style x:Key="Switch" TargetType="CheckBox">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Track" Width="40" Height="20" CornerRadius="10" BorderThickness="1"
+                                Background="Transparent" BorderBrush="{StaticResource MutedBrush}">
+                            <Ellipse x:Name="Knob" Width="12" Height="12" Margin="4,0" HorizontalAlignment="Left"
+                                     Fill="{StaticResource MutedBrush}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+                                <Setter TargetName="Knob" Property="Fill" Value="{StaticResource TextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource TextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Knob" Property="Fill" Value="{StaticResource WindowBrush}" />
+                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
+                                <Setter TargetName="Knob" Property="Width" Value="14" />
+                                <Setter TargetName="Knob" Property="Height" Value="14" />
+                                <Setter TargetName="Knob" Property="Margin" Value="3,0" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- One setting: label and help on the left, the control in the right column, a faint line below. -->
+        <Style x:Key="SettingRow" TargetType="Border">
+            <Setter Property="Padding" Value="0,14" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+        </Style>
+        <Style x:Key="LastRow" TargetType="Border" BasedOn="{StaticResource SettingRow}">
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource TextStrongBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,0,0,3" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Help" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="17" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Text" TargetType="StackPanel">
+            <Setter Property="Margin" Value="0,0,28,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="Page" TargetType="ScrollViewer">
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Visibility" Value="Collapsed" />
+        </Style>
+        <Style x:Key="PageBody" TargetType="StackPanel">
+            <Setter Property="Margin" Value="28,24,28,24" />
+        </Style>
+        <Style x:Key="PageTitle" TargetType="TextBlock" BasedOn="{StaticResource HeadingText}">
+            <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+        <Style x:Key="PageIntro" TargetType="TextBlock" BasedOn="{StaticResource Help}">
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+        <Style x:Key="Group" TargetType="TextBlock" BasedOn="{StaticResource SectionText}">
+            <Setter Property="Margin" Value="0,22,0,0" />
+        </Style>
+
+        <!-- A device with a bar showing its sound level right now. -->
+        <DataTemplate x:Key="DeviceItemTemplate">
+            <DockPanel>
+                <Border DockPanel.Dock="Left" Width="36" Height="6" Margin="0,0,10,0" CornerRadius="3"
+                        Background="{StaticResource MeterTrackBrush}" VerticalAlignment="Center" ClipToBounds="True">
+                    <Rectangle Fill="{StaticResource AccentBrush}" RadiusX="3" RadiusY="3" RenderTransformOrigin="0,0.5">
+                        <Rectangle.RenderTransform>
+                            <ScaleTransform ScaleX="{Binding Level, Mode=OneWay}" />
+                        </Rectangle.RenderTransform>
+                    </Rectangle>
+                </Border>
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </DockPanel>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="172" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Navigation -->
+        <Border Grid.RowSpan="2" BorderThickness="0,0,1,0" BorderBrush="{StaticResource DividerBrush}">
+            <DockPanel Margin="12,22,12,12">
+                <TextBlock DockPanel.Dock="Top" Text="Settings" Style="{StaticResource HeadingText}" Margin="12,0,0,16" />
+                <ListBox x:Name="Nav" Background="Transparent" BorderThickness="0" Padding="0"
+                         ItemContainerStyle="{StaticResource NavItem}" SelectionChanged="OnNavChanged"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" KeyboardNavigation.TabNavigation="Once">
+                    <ListBoxItem Content="Saving" />
+                    <ListBoxItem Content="Captions" />
+                    <ListBoxItem Content="Audio" />
+                    <ListBoxItem Content="Summaries" />
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <!-- Saving -->
+        <ScrollViewer x:Name="SavingPage" Grid.Column="1" Style="{StaticResource Page}">
+            <StackPanel Style="{StaticResource PageBody}">
+                <TextBlock Text="Saving" Style="{StaticResource PageTitle}" />
+                <TextBlock Style="{StaticResource PageIntro}"
+                           Text="Where transcripts, summaries and audio go, and when they're written." />
+
+                <Border Style="{StaticResource SettingRow}">
+                    <StackPanel>
+                        <TextBlock Text="Save folder" Style="{StaticResource Label}" />
+                        <TextBlock Text="Each meeting goes into its own subfolder here (see below)." Style="{StaticResource Help}" />
+                        <DockPanel Margin="0,10,0,0">
+                            <Button DockPanel.Dock="Right" Content="Open" Style="{StaticResource GhostButton}" Margin="4,0,0,0"
+                                    Click="OnOpenFolderClick" ToolTip="Open the save folder in Explorer" />
+                            <Button DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0" Click="OnBrowseClick" />
+                            <TextBox x:Name="FolderBox" VerticalContentAlignment="Center"
+                                     LostFocus="OnSettingChanged" TextChanged="OnPatternTextChanged" />
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="File name" Style="{StaticResource Label}" />
+                            <TextBlock Text="Name of the transcript files, without the extension." Style="{StaticResource Help}" />
+                        </StackPanel>
+                        <TextBox x:Name="PatternBox" Grid.Column="1" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                 LostFocus="OnSettingChanged" TextChanged="OnPatternTextChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Style="{StaticResource Text}">
+                                <TextBlock Text="Subfolders" Style="{StaticResource Label}" />
+                                <TextBlock Style="{StaticResource Help}"
+                                           Text="Folders inside the save folder, separated by /. Leave empty to save everything directly in the save folder." />
+                            </StackPanel>
+                            <TextBox x:Name="SubfolderBox" Grid.Column="1" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                     LostFocus="OnSettingChanged" TextChanged="OnPatternTextChanged" />
+                        </Grid>
+                        <Border Style="{StaticResource CardBorder}" Margin="0,14,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Variables" Style="{StaticResource Help}" Foreground="{StaticResource TextBrush}" Margin="0,0,16,0" />
+                                <TextBlock Grid.Column="1" Style="{StaticResource Help}"
+                                           Text="{}{date} the day  ·  {time} the start time  ·  {title} the meeting's name" />
+                                <TextBlock Grid.Row="1" Text="Example" Style="{StaticResource Help}" Foreground="{StaticResource TextBrush}"
+                                           Margin="0,8,16,0" />
+                                <TextBlock x:Name="ExamplePath" Grid.Row="1" Grid.Column="1" Style="{StaticResource Help}" Margin="0,8,0,0"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}">
+                    <StackPanel>
+                        <TextBlock Text="Formats" Style="{StaticResource Label}" />
+                        <TextBlock Text="The files written by auto-save and by Save." Style="{StaticResource Help}" />
+                        <WrapPanel x:Name="FormatsPanel" Margin="0,8,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Auto-save when the meeting ends" Style="{StaticResource Label}" />
+                            <TextBlock Text="Saves the whole transcript, whatever the filters show." Style="{StaticResource Help}" />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoSaveBox" Grid.Column="1" Style="{StaticResource Switch}" Click="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource LastRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Save during the meeting" Style="{StaticResource Label}" />
+                            <TextBlock Style="{StaticResource Help}"
+                                       Text="Overwrites the same files each time, so little is lost if the PC or app crashes." />
+                        </StackPanel>
+                        <ComboBox x:Name="PeriodicSaveBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnSettingChanged" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Captions -->
+        <ScrollViewer x:Name="CaptionsPage" Grid.Column="1" Style="{StaticResource Page}">
+            <StackPanel Style="{StaticResource PageBody}">
+                <TextBlock Text="Captions" Style="{StaticResource PageTitle}" />
+                <TextBlock Style="{StaticResource PageIntro}"
+                           Text="The app reads Teams' live captions, so they need to be on during the meeting." />
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Turn on Teams live captions automatically" Style="{StaticResource Label}" />
+                            <TextBlock Text="When a meeting starts, the app turns them on in Teams for you."
+                                       Style="{StaticResource Help}" />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoEnableBox" Grid.Column="1" Style="{StaticResource Switch}" Click="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Auto-scroll" Style="{StaticResource Label}" />
+                            <TextBlock Text="Keep the newest caption in view as the transcript grows." Style="{StaticResource Help}" />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoScrollBox" Grid.Column="1" Style="{StaticResource Switch}" Click="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <TextBlock Text="CAPTION LANGUAGE" Style="{StaticResource Group}" />
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Choose the caption language from the participants" Style="{StaticResource Label}" />
+                            <TextBlock Style="{StaticResource Help}"
+                                       Text="Sets Teams' meeting spoken language to one everyone knows, and asks when someone is new. This changes the captions for everyone in the meeting." />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoLanguageBox" Grid.Column="1" Style="{StaticResource Switch}" Click="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}" IsEnabled="{Binding IsChecked, ElementName=AutoLanguageBox}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Preferred language" Style="{StaticResource Label}" />
+                            <TextBlock Style="{StaticResource Help}"
+                                       Text="Used when the participants share several languages. Type any language exactly as Teams lists it." />
+                        </StackPanel>
+                        <ComboBox x:Name="PreferredLanguageBox" Grid.Column="1" VerticalAlignment="Center" IsEditable="True"
+                                  SelectionChanged="OnSettingChanged" LostFocus="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource LastRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Stored languages" Style="{StaticResource Label}" />
+                            <TextBlock Text="The languages stored for each person you've been in meetings with." Style="{StaticResource Help}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Participant languages…" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                Click="OnParticipantLanguagesClick" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Audio -->
+        <ScrollViewer x:Name="AudioPage" Grid.Column="1" Style="{StaticResource Page}">
+            <StackPanel Style="{StaticResource PageBody}">
+                <TextBlock Text="Audio" Style="{StaticResource PageTitle}" />
+                <TextBlock Style="{StaticResource PageIntro}"
+                           Text="Changes apply from the next meeting." />
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Record meeting audio" Style="{StaticResource Label}" />
+                            <TextBlock Text="Saves Ogg Opus files next to the transcript." Style="{StaticResource Help}" />
+                        </StackPanel>
+                        <CheckBox x:Name="RecordAudioBox" Grid.Column="1" Style="{StaticResource Switch}" Click="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <StackPanel IsEnabled="{Binding IsChecked, ElementName=RecordAudioBox}">
+                    <Border Style="{StaticResource SettingRow}">
+                        <StackPanel>
+                            <TextBlock Text="Quality" Style="{StaticResource Label}" />
+                            <TextBlock Text="Stereo keeps you and the others on separate channels." Style="{StaticResource Help}" />
+                            <ComboBox x:Name="AudioQualityBox" Margin="0,10,0,0" SelectionChanged="OnSettingChanged" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Style="{StaticResource Text}">
+                                <TextBlock Text="New file every" Style="{StaticResource Label}" />
+                                <TextBlock Text="Long meetings are split into parts of this length." Style="{StaticResource Help}" />
+                            </StackPanel>
+                            <ComboBox x:Name="AudioPartBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnSettingChanged" />
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Text="DEVICES" Style="{StaticResource Group}" />
+
+                    <Border Style="{StaticResource SettingRow}">
+                        <StackPanel>
+                            <TextBlock Text="Me (microphone)" Style="{StaticResource Label}" />
+                            <TextBlock Text="Recorded even while you're muted in Teams." Style="{StaticResource Help}" />
+                            <ComboBox x:Name="MicrophoneBox" Margin="0,10,0,0" DropDownOpened="OnDevicesDropDownOpened"
+                                      SelectionChanged="OnSettingChanged" ItemTemplate="{StaticResource DeviceItemTemplate}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource LastRow}">
+                        <StackPanel>
+                            <TextBlock Text="Others (speaker output)" Style="{StaticResource Label}" />
+                            <TextBlock Text="Records what plays through this device: pick the one Teams uses." Style="{StaticResource Help}" />
+                            <ComboBox x:Name="OutputBox" Margin="0,10,0,0" DropDownOpened="OnDevicesDropDownOpened"
+                                      SelectionChanged="OnSettingChanged" ItemTemplate="{StaticResource DeviceItemTemplate}" />
+                            <TextBlock Style="{StaticResource Help}" Margin="0,12,0,0"
+                                       Text="The green bars show sound on each device right now. Speak, or play something, and open a list to see which device hears it." />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Summaries -->
+        <ScrollViewer x:Name="SummariesPage" Grid.Column="1" Style="{StaticResource Page}">
+            <StackPanel Style="{StaticResource PageBody}">
+                <TextBlock Text="Summaries" Style="{StaticResource PageTitle}" />
+                <TextBlock Style="{StaticResource PageIntro}"
+                           Text="Summaries are written by the Claude Code on this PC (it needs to be installed and signed in). Each meeting uses one Claude conversation, and only new captions are sent." />
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Summarize meetings with Claude" Style="{StaticResource Label}" />
+                            <TextBlock Style="{StaticResource Help}"
+                                       Text="Opens a summary window in meetings: the last few minutes and the meeting so far." />
+                        </StackPanel>
+                        <CheckBox x:Name="SummaryEnabledBox" Grid.Column="1" Style="{StaticResource Switch}" Click="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Model" Style="{StaticResource Label}" />
+                            <TextBlock Style="{StaticResource Help}"
+                                       Text="haiku is fast and cheap; sonnet and opus write better. A full model name works too." />
+                        </StackPanel>
+                        <ComboBox x:Name="SummaryModelBox" Grid.Column="1" VerticalAlignment="Center" IsEditable="True"
+                                  SelectionChanged="OnSettingChanged" LostFocus="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}" IsEnabled="{Binding IsChecked, ElementName=SummaryEnabledBox}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Recent minutes" Style="{StaticResource Label}" />
+                            <TextBlock Text="How many minutes the short-term summary covers." Style="{StaticResource Help}" />
+                        </StackPanel>
+                        <ComboBox x:Name="SummaryRecentBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}" IsEnabled="{Binding IsChecked, ElementName=SummaryEnabledBox}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Update every" Style="{StaticResource Label}" />
+                            <TextBlock Style="{StaticResource Help}"
+                                       Text="How often new captions are sent. Less often uses fewer tokens. The whole-meeting summary is rewritten every 5 minutes." />
+                        </StackPanel>
+                        <ComboBox x:Name="SummaryIntervalBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Minutes length" Style="{StaticResource Label}" />
+                            <TextBlock Style="{StaticResource Help}"
+                                       Text="How much the minutes at the end of a meeting record. Short: outcomes, agreements and actions. Detailed: also the discussion, reasons and who said what." />
+                        </StackPanel>
+                        <ComboBox x:Name="MinutesLengthBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnSettingChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingRow}">
+                    <StackPanel>
+                        <TextBlock Text="Your instructions for the minutes" Style="{StaticResource Label}" />
+                        <TextBlock Style="{StaticResource Help}" Margin="0,2,0,8"
+                                   Text="Added to Claude's instructions, and they win over them. For example: &quot;No status round, only decisions&quot; or &quot;Always list the tickets mentioned&quot;. Try a change with Summarize again in Meetings." />
+                        <TextBox x:Name="MinutesInstructionsBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="160"
+                                 VerticalScrollBarVisibility="Auto" LostFocus="OnSettingChanged" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource LastRow}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource Text}">
+                            <TextBlock Text="Meeting projects" Style="{StaticResource Label}" />
+                            <TextBlock Style="{StaticResource Help}"
+                                       Text="Projects meetings belong to, matched by keywords in the title, with notes and documentation for the summary." />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Projects…" Click="OnProjectsClick" />
+                            <Button Content="Terms…" Margin="8,0,0,0" Click="OnTermsClick"
+                                    ToolTip="Corrected terms for meetings without a project (Claude gets them in every meeting). Each project has its own list in Projects." />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Changes apply at once; Done (or Esc) just closes. -->
+        <Border Grid.Row="1" Grid.Column="1" BorderThickness="0,1,0,0" BorderBrush="{StaticResource DividerBrush}" Padding="28,12">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Done" Style="{StaticResource PrimaryButton}" Padding="20,6"
+                        Click="OnDoneClick" />
+                <TextBlock Text="Changes are saved as you make them." Style="{StaticResource FaintText}" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

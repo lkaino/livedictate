@@ -24,20 +24,19 @@ public sealed class LanguageDialog
             IsEditable = true,
             ItemsSource = choices.ToList(),
             Text = suggested ?? "",
-            Margin = new Thickness(0, 8, 0, 6),
+            Margin = new Thickness(0, 12, 0, 10),
             ToolTip = "Type any language exactly as Teams lists it under Meeting spoken language.",
         };
-        var ok = new Button { Content = "Use this language", IsDefault = true, Padding = new Thickness(10, 3, 10, 3) };
-        var later = new Button { Content = "Not now", IsCancel = true, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0) };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
-        buttons.Children.Add(ok);
-        buttons.Children.Add(later);
+        var ok = new Button { Content = "Use this language", IsDefault = true }.Styled("PrimaryButton");
+        var later = new Button { Content = "Not now", IsCancel = true };
+        var buttons = WindowTheme.ButtonRow(ok, later);
+        buttons.Margin = new Thickness(0, 18, 0, 0);
 
         _who = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
-        _note = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.Gray };
+        _note = new TextBlock().Styled("CaptionText");
 
-        var panel = new StackPanel { Margin = new Thickness(14) };
-        panel.Children.Add(new TextBlock { Text = "Which language is this meeting in?", FontWeight = FontWeights.SemiBold });
+        var panel = new StackPanel { Margin = WindowTheme.DialogPadding };
+        panel.Children.Add(new TextBlock { Text = "Which language is this meeting in?", FontSize = 15 }.Styled("HeadingText"));
         panel.Children.Add(_who);
         panel.Children.Add(box);
         panel.Children.Add(_note);
@@ -45,17 +44,15 @@ public sealed class LanguageDialog
         {
             Text = "You're asked once per meeting: your answer also covers people who join later. " +
                    "\"Not now\" asks nothing more this meeting and remembers nothing.",
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = System.Windows.Media.Brushes.Gray,
-            Margin = new Thickness(0, 4, 0, 0),
-        });
+            Margin = new Thickness(0, 6, 0, 0),
+        }.Styled("CaptionText"));
         panel.Children.Add(buttons);
 
         _window = new Window
         {
             Title = "Caption language - Teams Captions Saver",
             Content = panel,
-            Width = 440,
+            Width = 460,
             SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,

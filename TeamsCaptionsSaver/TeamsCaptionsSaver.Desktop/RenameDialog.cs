@@ -9,28 +9,27 @@ public static class RenameDialog
     /// <returns>The new name, "" to clear the alias, or null if cancelled.</returns>
     public static string? Ask(Window owner, string originalName, string currentName)
     {
-        var box = new TextBox { Text = currentName, Margin = new Thickness(0, 6, 0, 12), Padding = new Thickness(3) };
-        var ok = new Button { Content = "OK", IsDefault = true };
-        var cancel = new Button { Content = "Cancel", IsCancel = true, Margin = new Thickness(0) };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(ok);
-        buttons.Children.Add(cancel);
+        var box = new TextBox { Text = currentName, Margin = new Thickness(0, 10, 0, 6) };
+        var ok = new Button { Content = "Rename", IsDefault = true, MinWidth = 84 }.Styled("PrimaryButton");
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 84 };
 
-        var panel = new StackPanel { Margin = new Thickness(14) };
+        var panel = new StackPanel { Margin = WindowTheme.DialogPadding };
         panel.Children.Add(new TextBlock
         {
-            Text = $"Show \"{originalName}\" as (leave empty to reset):",
+            Text = $"Show \"{originalName}\" as",
             TextWrapping = TextWrapping.Wrap,
         });
         panel.Children.Add(box);
-        panel.Children.Add(buttons);
+        panel.Children.Add(new TextBlock { Text = "Leave it empty to show the original name again.", Margin = new Thickness(0, 0, 0, 18) }
+            .Styled("CaptionText"));
+        panel.Children.Add(WindowTheme.ButtonRow(ok, cancel));
 
         var window = new Window
         {
             Title = "Rename speaker",
             Owner = owner,
             Content = panel,
-            Width = 380,
+            Width = 400,
             SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,

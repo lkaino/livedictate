@@ -19,6 +19,7 @@ public static class ProjectsWindow
         public string Name { get; set; } = "";
         public string Keywords { get; set; } = "";
         public string Notes { get; set; } = "";
+        public List<TermFix> Terms { get; set; } = [];
 
         public string DocsFolder
         {
@@ -38,6 +39,7 @@ public static class ProjectsWindow
             Keywords = SplitKeywords(Keywords),
             DocsFolder = DocsFolder.Trim(),
             Notes = Notes.Trim(),
+            Terms = Terms,
         };
     }
 
@@ -52,6 +54,7 @@ public static class ProjectsWindow
         var rows = new ObservableCollection<Row>(projects.Select(p => new Row
         {
             Name = p.Name, Keywords = string.Join(", ", p.Keywords), DocsFolder = p.DocsFolder, Notes = p.Notes,
+            Terms = p.Terms.Select(t => new TermFix { Heard = t.Heard, Correct = t.Correct }).ToList(),
         }));
 
         var grid = new DataGrid
@@ -62,8 +65,7 @@ public static class ProjectsWindow
             CanUserDeleteRows = true,
             HeadersVisibility = DataGridHeadersVisibility.Column,
             SelectionMode = DataGridSelectionMode.Single,
-            Height = 280,
-            Margin = new Thickness(0, 8, 0, 8),
+            Height = 300,
         };
         DataGridTextColumn Column(string header, string path, DataGridLength width, bool wrap = false)
         {
@@ -84,11 +86,11 @@ public static class ProjectsWindow
             return column;
         }
         grid.Columns.Add(Column("Project", nameof(Row.Name), new DataGridLength(120)));
-        grid.Columns.Add(Column("Title keywords (comma separated)", nameof(Row.Keywords), new DataGridLength(170)));
+        grid.Columns.Add(Column("Title keywords (comma separated)", nameof(Row.Keywords), new DataGridLength(210)));
         grid.Columns.Add(Column("Documentation folder", nameof(Row.DocsFolder), new DataGridLength(200)));
         grid.Columns.Add(Column("Notes for Claude (people, terms)", nameof(Row.Notes), new DataGridLength(1, DataGridLengthUnitType.Star), wrap: true));
 
-        var match = new TextBlock { Foreground = System.Windows.Media.Brushes.Gray, Margin = new Thickness(0, 0, 0, 4), TextWrapping = TextWrapping.Wrap };
+        var match = new TextBlock { Margin = new Thickness(0, 10, 0, 0) }.Styled("CaptionText");
         void ShowMatch()
         {
             if (string.IsNullOrWhiteSpace(meetingTitle)) return;
@@ -100,33 +102,29 @@ public static class ProjectsWindow
         grid.CellEditEnding += (_, _) => grid.Dispatcher.BeginInvoke(ShowMatch);
         ShowMatch();
 
-        var add = new Button { Content = "Add project", Padding = new Thickness(10, 3, 10, 3) };
-        var remove = new Button { Content = "Remove", Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(6, 0, 0, 0) };
-        var browse = new Button { Content = "Documentation folder…", Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(6, 0, 0, 0) };
-        var save = new Button { Content = "Save", IsDefault = true, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0) };
-        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0) };
-        var buttons = new DockPanel { LastChildFill = false };
-        var left = new StackPanel { Orientation = Orientation.Horizontal };
-        left.Children.Add(add);
-        left.Children.Add(remove);
-        left.Children.Add(browse);
+        var add = new Button { Content = "Add project" };
+        var remove = new Button { Content = "Remove" };
+        var browse = new Button { Content = "Documentation folder…" };
+        var terms = new Button { Content = "Corrected terms…", ToolTip = "Terms speech recognition gets wrong in this project's meetings, and what is meant" };
+        var save = new Button { Content = "Save", IsDefault = true, MinWidth = 84 }.Styled("PrimaryButton");
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 84 };
+        var buttons = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 18, 0, 0) };
+        var left = WindowTheme.ButtonRow(HorizontalAlignment.Left, add, remove, browse, terms);
         DockPanel.SetDock(left, Dock.Left);
         buttons.Children.Add(left);
-        var right = new StackPanel { Orientation = Orientation.Horizontal };
-        right.Children.Add(save);
-        right.Children.Add(cancel);
+        var right = WindowTheme.ButtonRow(save, cancel);
         DockPanel.SetDock(right, Dock.Right);
         buttons.Children.Add(right);
 
-        var panel = new StackPanel { Margin = new Thickness(14) };
+        var panel = new StackPanel { Margin = WindowTheme.DialogPadding };
         panel.Children.Add(new TextBlock
         {
             Text = "A meeting belongs to the project whose keyword (or name) is in its title, e.g. \"ESPS\" matches " +
                    "\"ESPS daily\". The meeting summary then uses the project's notes, and Claude may check facts " +
                    "in its documentation folder (read only, now and then). You can also pick the project in the summary window.",
-            TextWrapping = TextWrapping.Wrap,
-        });
-        panel.Children.Add(grid);
+            Margin = new Thickness(0, 0, 0, 14),
+        }.Styled("CaptionText"));
+        panel.Children.Add(new Border { Child = grid, Padding = new Thickness(4, 2, 4, 4) }.Styled("CardBorder"));
         panel.Children.Add(match);
         panel.Children.Add(buttons);
 
@@ -165,6 +163,17 @@ public static class ProjectsWindow
             var dialog = new OpenFolderDialog { Title = $"Documentation for {row.Name}" };
             if (row.DocsFolder.Length > 0) dialog.InitialDirectory = row.DocsFolder;
             if (dialog.ShowDialog(window) == true) row.DocsFolder = dialog.FolderName;
+        };
+        terms.Click += (_, _) =>
+        {
+            if (grid.SelectedItem is not Row row)
+            {
+                MessageBox.Show(window, "Select a project first.", "Projects");
+                return;
+            }
+            TermsDialog.Edit(window, row.Terms, $"Corrected terms: {row.Name}",
+                "Terms speech recognition gets wrong in this project's meetings. Claude writes the meant form in " +
+                "summaries. Correct an unclear term in a summary (click it) to add one here.");
         };
         save.Click += (_, _) =>
         {

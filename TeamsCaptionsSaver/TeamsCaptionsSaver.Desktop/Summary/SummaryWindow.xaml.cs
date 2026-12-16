@@ -1,9 +1,9 @@
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace TeamsCaptionsSaver.Desktop.Summary;
 
@@ -32,6 +32,15 @@ public partial class SummaryWindow : Window
     public bool AllowClose { get; set; }
 
     public event Action? UpdateRequested;
+    public event Action? CopyRequested;
+    public event Action<string>? UnclearClicked;
+    /// <summary>A selected term to correct (remembered for the project).</summary>
+    public event Action<string>? TermCorrectionRequested;
+    /// <summary>A correction in the user's words, about the selected text (may be empty).</summary>
+    public event Action<string>? SuggestionRequested;
+    private RichTextBox? _recentBox, _overallBox;
+    private ContextMenu? _openMenu;
+    public event Action? CorrectUnclearRequested;
     public event Action<bool>? TopmostChanged;
     public event Action<double>? FontSizeChanged;
     public event Action<string>? FontChanged;
@@ -52,6 +61,8 @@ public partial class SummaryWindow : Window
         PlaceWindow(bounds);
 
         UpdateLink.MouseLeftButtonUp += (_, _) => UpdateRequested?.Invoke();
+        CopyLink.MouseLeftButtonUp += (_, _) => CopyRequested?.Invoke();
+        UnclearLink.MouseLeftButtonUp += (_, _) => CorrectUnclearRequested?.Invoke();
         ProjectText.MouseLeftButtonUp += (_, _) => OpenMenu(projectsOnly: true);
         MouseRightButtonUp += (_, e) =>
         {
@@ -66,8 +77,13 @@ public partial class SummaryWindow : Window
         };
         SourceInitialized += (_, _) =>
         {
-            UseDarkTitleBar();
+            UseDarkTitleBar(this);
             HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WatchForUserClose);
+        };
+        // Each time it appears, all of it is on a screen (its remembered place may not be).
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) Dispatcher.BeginInvoke(() => WindowTheme.KeepOnScreen(this), DispatcherPriority.Loaded);
         };
         Closing += (_, e) =>
         {
@@ -104,6 +120,21 @@ public partial class SummaryWindow : Window
     }
 
     /// <summary>Shows the summary texts; null keeps what's shown (Claude didn't rewrite it this time).</summary>
+    /// <summary>New lines stay green this long, then fade back to the normal colours.</summary>
+    public static readonly TimeSpan HighlightFor = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan FadeTime = TimeSpan.FromSeconds(2.5);
+
+    /// <summary>The green of one section's new lines, fading out on its own timer.</summary>
+    private sealed class Fade
+    {
+        public readonly SolidColorBrush New = new(((SolidColorBrush)SummaryTheme.Dark.New).Color);
+        public readonly SolidColorBrush NewStrong = new(((SolidColorBrush)SummaryTheme.Dark.NewStrong).Color);
+        public readonly System.Windows.Threading.DispatcherTimer Timer = new() { Interval = HighlightFor };
+        public SummaryTheme Theme => new() { New = New, NewStrong = NewStrong };
+    }
+
+    private Fade? _recentFade, _overallFade;
+
     public void ShowSummary(string? recent, string? overall, int recentMinutes, DateTime? overallAt = null)
     {
         RecentHeading.Text = $"Last {recentMinutes} minutes";
@@ -111,14 +142,36 @@ public partial class SummaryWindow : Window
         {
             _recentNew = Markdown.Changed(_recent, recent);
             _recent = recent;
+            _recentFade = StartFade(_recentFade, _recentNew.Count > 0, () => _recentNew = []);
         }
         if (overall != null)
         {
             _overallNew = Markdown.Changed(_overall, overall);
             _overall = overall;
+            _overallFade = StartFade(_overallFade, _overallNew.Count > 0, () => _overallNew = []);
         }
         if (overallAt != null) OverallTime.Text = overallAt.Value.ToString("HH.mm");
         Redraw();
+    }
+
+    /// <summary>Fresh green brushes for a section that has new lines; after a while they fade to normal.</summary>
+    private static Fade? StartFade(Fade? old, bool anyNew, Action done)
+    {
+        old?.Timer.Stop();
+        if (!anyNew) return null;
+        var fade = new Fade();
+        fade.Timer.Tick += (_, _) =>
+        {
+            fade.Timer.Stop();
+            var animation = new System.Windows.Media.Animation.ColorAnimation(
+                ((SolidColorBrush)SummaryTheme.Dark.Text).Color, FadeTime);
+            animation.Completed += (_, _) => done();
+            fade.New.BeginAnimation(SolidColorBrush.ColorProperty, animation);
+            fade.NewStrong.BeginAnimation(SolidColorBrush.ColorProperty,
+                new System.Windows.Media.Animation.ColorAnimation(((SolidColorBrush)SummaryTheme.Dark.Strong).Color, FadeTime));
+        };
+        fade.Timer.Start();
+        return fade;
     }
 
     public void Clear()
@@ -126,6 +179,9 @@ public partial class SummaryWindow : Window
         _recent = _overall = "";
         _recentNew = [];
         _overallNew = [];
+        _recentFade?.Timer.Stop();
+        _overallFade?.Timer.Stop();
+        _recentFade = _overallFade = null;
         OverallTime.Text = "";
         Redraw();
     }
@@ -150,13 +206,31 @@ public partial class SummaryWindow : Window
     private void Redraw()
     {
         RecentHeading.FontSize = OverallHeading.FontSize = _fontSize * 1.07;
-        RecentHost.Content = _recent.Length > 0
-            ? Markdown.Render(_recent, _fontSize * 1.04, _theme, _recentNew)
-            : Placeholder("Appears after the first minute or so of captions.");
-        OverallHost.Content = _overall.Length > 0
-            ? Markdown.Render(_overall, _fontSize * 0.96, _theme, _overallNew)
-            : Placeholder("Topics, decisions and actions appear here as the meeting goes on.");
+        _recentBox = _recent.Length > 0 ? Selectable(Markdown.RenderSelectable(_recent, _fontSize * 1.04, _recentFade?.Theme ?? _theme, _recentNew, OnUnclear)) : null;
+        RecentHost.Content = (object?)_recentBox ?? Placeholder("Appears after the first minute or so of captions.");
+        _overallBox = _overall.Length > 0 ? Selectable(Markdown.RenderSelectable(_overall, _fontSize * 0.96, _overallFade?.Theme ?? _theme, _overallNew, OnUnclear)) : null;
+        OverallHost.Content = (object?)_overallBox ?? Placeholder("Topics, decisions and actions appear here as the meeting goes on.");
+        int unclear = UnclearTerms.Find(_recent, _overall).Count;
+        UnclearLink.Text = unclear == 1 ? "1 unclear" : $"{unclear} unclear";
+        UnclearLink.Visibility = unclear > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private void OnUnclear(string term) => UnclearClicked?.Invoke(term);
+
+    /// <summary>Right-click in a summary box opens the window's menu, with the selection's actions on top.</summary>
+    private RichTextBox Selectable(RichTextBox box)
+    {
+        box.ContextMenuOpening += (_, e) =>
+        {
+            e.Handled = true;
+            OpenMenu(projectsOnly: false);
+        };
+        return box;
+    }
+
+    /// <summary>The text selected in either summary box.</summary>
+    private string Selection() =>
+        new[] { _recentBox, _overallBox }.Select(b => b == null ? "" : Markdown.SelectedText(b)).FirstOrDefault(s => s.Length > 0) ?? "";
 
     private TextBlock Placeholder(string text) => new()
     {
@@ -176,7 +250,9 @@ public partial class SummaryWindow : Window
 
     private void OpenMenu(bool projectsOnly)
     {
+        if (_openMenu is { IsOpen: true }) return; // a right-click in a summary box asks twice
         var menu = new ContextMenu { PlacementTarget = this };
+        _openMenu = menu;
         if (projectsOnly)
         {
             menu.PlacementTarget = ProjectText;
@@ -186,9 +262,30 @@ public partial class SummaryWindow : Window
             return;
         }
 
+        var selection = Selection();
+        if (Markdown.IsTerm(selection))
+        {
+            var term = new MenuItem { Header = $"Correct \u201C{selection}\u201D…" };
+            term.Click += (_, _) => TermCorrectionRequested?.Invoke(selection);
+            menu.Items.Add(term);
+        }
+        var suggest = new MenuItem { Header = "Suggest a correction…" };
+        suggest.Click += (_, _) => SuggestionRequested?.Invoke(selection);
+        menu.Items.Add(suggest);
+        if (selection.Length > 0)
+        {
+            var copySelection = new MenuItem { Header = "Copy", InputGestureText = "Ctrl+C" };
+            copySelection.Click += (_, _) => Clipboard.SetText(selection);
+            menu.Items.Add(copySelection);
+        }
+        menu.Items.Add(new Separator());
+
         var update = new MenuItem { Header = "Update now" };
         update.Click += (_, _) => UpdateRequested?.Invoke();
         menu.Items.Add(update);
+        var copy = new MenuItem { Header = "Copy minutes" };
+        copy.Click += (_, _) => CopyRequested?.Invoke();
+        menu.Items.Add(copy);
         menu.Items.Add(new Separator());
 
         var project = new MenuItem { Header = "Project" };
@@ -300,19 +397,6 @@ public partial class SummaryWindow : Window
         return IntPtr.Zero;
     }
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-
-    /// <summary>A dark title bar the color of the page (Windows 11; dark mode only on Windows 10).</summary>
-    private void UseDarkTitleBar()
-    {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        int on = 1;
-        if (DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)) != 0) // DWMWA_USE_IMMERSIVE_DARK_MODE
-            DwmSetWindowAttribute(hwnd, 19, ref on, sizeof(int)); // its number before Windows 10 20H1
-        int caption = 0x00161616; // COLORREF of #161616
-        DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int)); // DWMWA_CAPTION_COLOR
-        int text = 0x009A9A9A;
-        DwmSetWindowAttribute(hwnd, 36, ref text, sizeof(int)); // DWMWA_TEXT_COLOR
-    }
+    /// <summary>A dark title bar the color of the page; see <see cref="WindowTheme.UseDarkTitleBar"/>.</summary>
+    internal static void UseDarkTitleBar(Window window) => WindowTheme.UseDarkTitleBar(window);
 }

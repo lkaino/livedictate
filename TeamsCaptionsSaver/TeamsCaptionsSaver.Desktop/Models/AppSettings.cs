@@ -46,6 +46,12 @@ public sealed class AppSettings
 
     public bool SummaryTopmost { get; set; } = true;
 
+    /// <summary>How long the minutes are: "Short", "Medium" or "Detailed".</summary>
+    public string MinutesLength { get; set; } = "Short";
+
+    /// <summary>The user's own instructions for the minutes, added to Claude's (empty = none).</summary>
+    public string MinutesInstructions { get; set; } = "";
+
     /// <summary>Where the summary window was: left, top, width, height (empty = default).</summary>
     public double[] SummaryWindowBounds { get; set; } = [];
 
@@ -60,6 +66,15 @@ public sealed class AppSettings
 
     /// <summary>Projects meetings are matched to by title, for the summary's documentation and notes.</summary>
     public List<Project> Projects { get; set; } = [];
+
+    /// <summary>
+    /// Projects chosen for saved meetings, by transcript file name ("" = no project). A meeting not here
+    /// gets the project its title matches.
+    /// </summary>
+    public Dictionary<string, string> MeetingProjects { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Corrected terms for meetings without a project (Claude also gets them in every meeting).</summary>
+    public List<TermFix> Terms { get; set; } = [];
 
     public bool AutoScroll { get; set; } = true;
 

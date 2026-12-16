@@ -5,6 +5,8 @@ namespace TeamsCaptionsSaver.Desktop;
 
 public partial class App : Application
 {
+    static App() => WindowTheme.Register();
+
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         Log.Write($"Unhandled error: {e.Exception}");

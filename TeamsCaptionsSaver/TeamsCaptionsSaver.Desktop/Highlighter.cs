@@ -7,13 +7,14 @@ using TeamsCaptionsSaver.Desktop.Transcript;
 namespace TeamsCaptionsSaver.Desktop;
 
 /// <summary>
-/// Attached properties that draw a TextBlock's text with the highlighted phrases on a yellow background:
+/// Attached properties that draw a TextBlock's text with the highlighted phrases on a dark amber background:
 /// <c>local:Highlighter.Text="{Binding Text}" local:Highlighter.Phrases="{Binding Highlights}"</c>.
 /// </summary>
 public static class Highlighter
 {
-    private static readonly Brush HighlightBackground = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xE8, 0x6B)));
-    private static readonly Brush HighlightForeground = Freeze(new SolidColorBrush(Color.FromRgb(0x1F, 0x29, 0x37)));
+    // The dark theme's HighlightBrush and TextStrongBrush (Themes/Dark.xaml).
+    private static readonly Brush HighlightBackground = Freeze(new SolidColorBrush(Color.FromRgb(0x4A, 0x3F, 0x1E)));
+    private static readonly Brush HighlightForeground = Freeze(new SolidColorBrush(Color.FromRgb(0xF2, 0xF2, 0xF2)));
 
     public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(
         "Text", typeof(string), typeof(Highlighter), new PropertyMetadata("", OnChanged));
@@ -41,7 +42,7 @@ public static class Highlighter
             block.Inlines.Add(new Run(text.Substring(start, length))
             {
                 Background = HighlightBackground,
-                Foreground = HighlightForeground, // stays readable on a selected (blue) row
+                Foreground = HighlightForeground, // stays readable on a selected row
             });
             pos = start + length;
         }

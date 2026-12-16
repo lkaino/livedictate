@@ -17,6 +17,9 @@ public sealed class Project
     /// <summary>Background for Claude: people and their roles, product names, terms, abbreviations.</summary>
     public string Notes { get; set; } = "";
 
+    /// <summary>Terms speech recognition gets wrong in this project's meetings, corrected by the user.</summary>
+    public List<TermFix> Terms { get; set; } = [];
+
     /// <summary>Picks the project whose keyword appears in the title; the longest matching keyword wins.</summary>
     public static Project? Detect(string title, IEnumerable<Project> projects)
     {

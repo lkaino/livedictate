@@ -29,8 +29,6 @@ public partial class MainWindow : Window
     private readonly MeetingSummarizer _summary;
     private readonly DispatcherTimer _backupTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly DispatcherTimer _levelTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
-    private AudioLevelMonitor? _levelMonitor; // runs while the settings are open
     private readonly TranscriptFilter _filter = new();
 
     private TranscriptSession _session;
@@ -40,34 +38,21 @@ public partial class MainWindow : Window
     private bool _meetingActive;
     private int _notInMeetingCount;
     private bool _demoMode;
-    private bool _loadingSettings;
     private MeetingAudioRecorder? _recorder;
     private TranscriptSession? _recordingSession; // the session _recorder's audio belongs to
     private AudioRecorderStatus? _lastAudioStatus; // shown after a recording ends
     private DateTime _lastPeriodicSave;
     private int _meetingKey; // the reader's id of the meeting this session belongs to
 
-    private static readonly int[] PeriodicSaveChoices = [0, 1, 2, 5, 10];
-    private static readonly string[] SummaryModels = ["haiku", "sonnet", "opus"];
-    private static readonly int[] SummaryRecentChoices = [2, 3, 5, 10];
-    private static readonly int[] SummaryIntervalChoices = [30, 60, 120, 300];
-    private static readonly int[] AudioPartChoices = [5, 10, 15, 30, 60];
-    private static readonly (int Channels, int Kbps, string Label)[] AudioQualityChoices =
-    [
-        (2, 48, "Stereo: me left, others right · 48 kbps (~21 MB/h)"),
-        (2, 64, "Stereo: me left, others right · 64 kbps (~29 MB/h)"),
-        (1, 24, "Mono, everyone mixed · 24 kbps (~11 MB/h)"),
-        (1, 16, "Mono, everyone mixed · 16 kbps (~7 MB/h)"),
-    ];
-
     public MainWindow()
     {
         InitializeComponent();
         _language = new CaptionLanguageController(_settings, _reader);
         _language.CurrentChanged += ShowMeetingLanguage;
-        _summary = new MeetingSummarizer(_settings, () => _language.Current);
+        _summary = new MeetingSummarizer(_settings, () => _language.Current,
+            () => _recorder?.Status.Parts ?? _lastAudioStatus?.Parts ?? _session.AudioParts);
         _session = NewSession();
-        LoadSettingsIntoUi();
+        LanguageOverrideBox.ItemsSource = _language.Choices().ToList();
 
         Log.MessageLogged += line => Dispatcher.BeginInvoke(() => LogLine.Text = line);
 
@@ -87,7 +72,6 @@ public partial class MainWindow : Window
         _backupTimer.Tick += (_, _) => WriteBackup();
         _backupTimer.Start();
         _tickTimer.Tick += (_, _) => OnTick();
-        _levelTimer.Tick += (_, _) => UpdateDeviceLevels();
         _tickTimer.Start();
 
         // Windows logging off or shutting down doesn't close the window the normal way.
@@ -130,8 +114,9 @@ public partial class MainWindow : Window
         _session.HasUnsavedChanges = false;
         _session.IsDirty = false; // don't write demo data to the backups
         StatusText.Text = "Demo mode";
-        StatusDetail.Text = "Made-up captions to try the app. Not connected to Teams.";
-        StatusDot.Fill = Brushes.SteelBlue;
+        StatusDetail.Text = "";
+        StatusText.ToolTip = "Made-up captions to try the app. Not connected to Teams.";
+        StatusDot.Fill = ThemeBrush("MutedBrush");
         CountText.Text = $"{_session.Entries.Count} captions · {_session.Speakers.Count()} speakers";
     }
 
@@ -202,6 +187,11 @@ public partial class MainWindow : Window
         _meetingActive = false;
         _language.MeetingEnded();
         LanguagePanel.IsEnabled = false;
+        if (_summary.PickedProject is { } picked && _session.FileBaseName != null)
+        {
+            _settings.MeetingProjects[_session.FileBaseName + ".json"] = picked;
+            _settings.Save();
+        }
         _summary.MeetingEnded(SummaryPath());
         StopAudio();
         _sessionEnded = true;
@@ -230,47 +220,52 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnProjectsClick(object sender, RoutedEventArgs e)
-    {
-        if (!ProjectsWindow.Show(this, _settings.Projects, _meetingActive ? _session.Title : null)) return;
-        _settings.Save();
-        Log.Write($"Projects edited ({_settings.Projects.Count}).");
-    }
-
     private void OnSummaryClick(object sender, RoutedEventArgs e)
     {
         _summary.OnCaptions(_session.Entries);
         _summary.Show();
     }
 
+    private void OnMeetingsClick(object sender, RoutedEventArgs e) => MeetingsWindow.Show(this, _settings);
+
+    private void OnSummarizeClick(object sender, RoutedEventArgs e)
+    {
+        _summary.OnCaptions(_session.Entries);
+        _summary.SummarizeNow(_session.Title, _session.Entries.FirstOrDefault()?.FirstSeen ?? DateTime.Now);
+    }
+
     private void UpdateStatus(CaptureSnapshot snap)
     {
-        Color color;
+        string dot; // theme brush: Faint idle, Warning waiting or paused, Accent capturing
         if (!snap.TeamsRunning)
         {
-            color = Colors.Gray;
+            dot = "FaintBrush";
             StatusText.Text = "Microsoft Teams isn't running";
             StatusDetail.Text = "Start the Teams desktop app (new Teams) and join a meeting.";
+            StatusText.ToolTip = null;
         }
         else if (!snap.InMeeting)
         {
-            color = Colors.Goldenrod;
+            dot = "WarningBrush";
             StatusText.Text = "Waiting for a meeting";
-            StatusDetail.Text = "Join a Teams meeting - capture starts automatically once live captions are on.";
+            StatusDetail.Text = "";
+            StatusText.ToolTip = "Join a Teams meeting: capture starts automatically once live captions are on.";
         }
         else if (!snap.CaptionsVisible)
         {
-            color = Colors.DarkOrange;
+            dot = "WarningBrush";
             StatusText.Text = $"In meeting: {snap.MeetingTitle}";
             StatusDetail.Text = "Live captions are off. In Teams: More (…) > Language and speech > Turn on live captions.";
+            StatusText.ToolTip = null;
         }
         else
         {
-            color = _paused ? Colors.SteelBlue : Colors.ForestGreen;
+            dot = _paused ? "WarningBrush" : "AccentBrush";
             StatusText.Text = _paused ? $"Paused - {snap.MeetingTitle}" : $"Capturing - {snap.MeetingTitle}";
-            StatusDetail.Text = "Captions with speaker names are being recorded. Keep the captions visible in Teams.";
+            StatusDetail.Text = "";
+            StatusText.ToolTip = "Captions with speaker names are being recorded. Keep the captions visible in Teams.";
         }
-        StatusDot.Fill = new SolidColorBrush(color);
+        StatusDot.Fill = ThemeBrush(dot);
 
         var speakers = _session.Speakers.Count();
         CountText.Text = $"{_session.Entries.Count} captions · {speakers} speaker{(speakers == 1 ? "" : "s")}";
@@ -454,9 +449,11 @@ public partial class MainWindow : Window
             return;
         }
         AudioStatus.Visibility = Visibility.Visible;
+        AudioStatus.Foreground = ThemeBrush(status.Error != null ? "DangerBrush" : "MutedBrush");
         if (status.Error != null)
         {
-            AudioStatus.Text = $"Audio recording stopped: {status.Error}";
+            AudioStatus.Text = "Audio stopped";
+            AudioStatus.ToolTip = $"Audio recording stopped: {status.Error}";
             return;
         }
         var sources = new List<string>();
@@ -465,8 +462,11 @@ public partial class MainWindow : Window
         var what = sources.Count > 0 ? string.Join(" + ", sources) : "no audio devices found yet";
         var size = $"{status.Bytes / 1024.0 / 1024.0:0.0} MB";
         var length = $"{(int)status.Recorded.TotalHours}:{status.Recorded:mm\\:ss}";
-        AudioStatus.Text = status.Running
-            ? $"● {(_paused ? "Recording silence (paused)" : "Recording audio")} · {length} · part {Math.Max(1, status.Part)} · {size} · {what}"
+        // Short on the status line; the details in the tooltip.
+        AudioStatus.Text = status.Running ? $"● {length}" : "Audio saved";
+        AudioStatus.Foreground = ThemeBrush(status.Running && !_paused ? "DangerBrush" : "MutedBrush");
+        AudioStatus.ToolTip = status.Running
+            ? $"{(_paused ? "Recording silence (paused)" : "Recording audio")} · {length} · part {Math.Max(1, status.Part)} · {size} · {what}"
             : $"Audio saved · {length} · {status.Part} part(s) · {size}";
     }
 
@@ -484,7 +484,7 @@ public partial class MainWindow : Window
     private void OnPauseClick(object sender, RoutedEventArgs e)
     {
         _paused = !_paused;
-        PauseButton.Content = _paused ? "Resume capture" : "Pause capture";
+        PauseButton.Content = _paused ? "Resume" : "Pause";
         if (_recorder != null) _recorder.Paused = _paused;
         Log.Write(_paused ? "Capture paused." : "Capture resumed.");
     }
@@ -621,8 +621,8 @@ public partial class MainWindow : Window
         var allSpeakers = _session.Speakers.ToList();
         int visibleSpeakers = allSpeakers.Count(s => !_filter.HiddenSpeakers.Contains(s));
         SpeakersButton.Content = _filter.HiddenSpeakers.Count > 0
-            ? $"Speakers ({visibleSpeakers}/{allSpeakers.Count}) ▾"
-            : "Speakers ▾";
+            ? $"Speakers ({visibleSpeakers}/{allSpeakers.Count})"
+            : "Speakers";
 
         ClearFilterButton.Visibility = _filter.IsActive ? Visibility.Visible : Visibility.Collapsed;
         if (!_filter.IsActive)
@@ -681,7 +681,7 @@ public partial class MainWindow : Window
         var speakers = _session.Speakers.ToList();
         if (speakers.Count == 0)
         {
-            SpeakerList.Children.Add(new TextBlock { Text = "No speakers yet.", Foreground = Brushes.Gray });
+            SpeakerList.Children.Add(new TextBlock { Text = "No speakers yet.", Foreground = ThemeBrush("MutedBrush") });
             return;
         }
         foreach (var speaker in speakers)
@@ -825,121 +825,41 @@ public partial class MainWindow : Window
 
     // --- Settings -----------------------------------------------------------------------------
 
-    private void LoadSettingsIntoUi()
+    private void OnSettingsClick(object sender, RoutedEventArgs e)
     {
-        // Setting a combo box's selection raises SelectionChanged, which would save half-loaded settings.
-        _loadingSettings = true;
-        FolderBox.Text = _settings.OutputFolder;
-        PatternBox.Text = _settings.FilenamePattern;
-        SubfolderBox.Text = _settings.SubfolderPattern;
-        AutoSaveBox.IsChecked = _settings.AutoSaveOnMeetingEnd;
-        AutoEnableBox.IsChecked = _settings.AutoEnableCaptions;
-        AutoScrollBox.IsChecked = _settings.AutoScroll;
-        AutoLanguageBox.IsChecked = _settings.AutoCaptionLanguage;
-        PreferredLanguageBox.ItemsSource = SpokenLanguage.Choices;
-        LanguageOverrideBox.ItemsSource = _language.Choices().ToList();
-        PreferredLanguageBox.Text = _settings.PreferredCaptionLanguage;
-        SummaryEnabledBox.IsChecked = _settings.SummaryEnabled;
-        SummaryModelBox.ItemsSource = SummaryModels;
-        SummaryModelBox.Text = _settings.SummaryModel;
-        SummaryRecentBox.ItemsSource = SummaryRecentChoices.Select(m => $"{m} min").ToList();
-        SummaryRecentBox.SelectedIndex = NearestIndex(SummaryRecentChoices, _settings.SummaryRecentMinutes);
-        SummaryIntervalBox.ItemsSource = SummaryIntervalChoices.Select(s => s < 60 ? $"{s} s" : $"{s / 60} min").ToList();
-        SummaryIntervalBox.SelectedIndex = NearestIndex(SummaryIntervalChoices, _settings.SummaryIntervalSeconds);
-
-        foreach (var (ext, label) in TranscriptExporter.Formats)
-        {
-            var box = new CheckBox
-            {
-                Content = ext.ToUpperInvariant(),
-                ToolTip = label,
-                Tag = ext,
-                IsChecked = _settings.AutoSaveFormats.Contains(ext, StringComparer.OrdinalIgnoreCase),
-            };
-            box.Click += OnSettingChanged;
-            FormatsPanel.Children.Add(box);
-        }
-
-        PeriodicSaveBox.ItemsSource = PeriodicSaveChoices.Select(m => m switch
-        {
-            0 => "Only at the end",
-            1 => "Every minute",
-            _ => $"Every {m} minutes",
-        }).ToList();
-        PeriodicSaveBox.SelectedIndex = NearestIndex(PeriodicSaveChoices, _settings.PeriodicSaveMinutes);
-
-        RecordAudioBox.IsChecked = _settings.RecordAudio;
-        AudioQualityBox.ItemsSource = AudioQualityChoices.Select(q => q.Label).ToList();
-        int quality = Array.FindIndex(AudioQualityChoices,
-            q => q.Channels == _settings.AudioChannels && q.Kbps == _settings.AudioBitrateKbps);
-        AudioQualityBox.SelectedIndex = quality >= 0 ? quality : 0;
-        AudioPartBox.ItemsSource = AudioPartChoices.Select(m => $"{m} min").ToList();
-        AudioPartBox.SelectedIndex = NearestIndex(AudioPartChoices, _settings.AudioPartMinutes);
-        LoadDeviceLists();
-
-        _loadingSettings = false;
+        var window = new SettingsWindow(_settings, ApplySettings, EditParticipantLanguages, EditProjects) { Owner = this };
+        window.ShowDialog();
     }
 
-    private static int NearestIndex(int[] choices, int value) =>
-        Array.IndexOf(choices, choices.MinBy(c => Math.Abs(c - value)));
-
-    /// <summary>Fills the device lists, keeping the saved choice even if that device is unplugged right now.</summary>
-    private void LoadDeviceLists()
+    /// <summary>Called by the settings window after every change: saves the settings and applies them.</summary>
+    private void ApplySettings()
     {
-        static void Fill(ComboBox box, List<AudioDeviceOption> options, string selectedId)
-        {
-            if (options.All(o => o.Id != selectedId))
-                options.Add(new AudioDeviceOption(selectedId, "(not connected) saved device"));
-            box.ItemsSource = options;
-            box.SelectedItem = options.First(o => o.Id == selectedId);
-        }
-
-        bool wasLoading = _loadingSettings;
-        _loadingSettings = true;
-        Fill(MicrophoneBox, AudioDevices.MicrophoneOptions(), _settings.MicrophoneDevice);
-        Fill(OutputBox, AudioDevices.OutputOptions(), _settings.OutputDevice);
-        _loadingSettings = wasLoading;
+        _reader.AutoEnableCaptions = _settings.AutoEnableCaptions;
+        _language.SettingsChanged();
+        _summary.SettingsChanged();
+        _settings.Save();
     }
 
-    private void OnDevicesDropDownOpened(object? sender, EventArgs e) => LoadDeviceLists();
-
-    // --- Device level bars --------------------------------------------------------------------
-
-    private void OnSettingsExpanded(object sender, RoutedEventArgs e)
+    private void EditParticipantLanguages(Window owner)
     {
-        _levelMonitor ??= new AudioLevelMonitor();
-        _levelTimer.Start();
+        if (!ParticipantLanguagesWindow.Show(owner, _settings.ParticipantLanguages, _language.Present, _language.Choices())) return;
+        _settings.Save();
+        _language.LanguagesEdited();
+        ShowMeetingLanguage(); // its list offers the stored languages
+        Log.Write("Participant languages edited.");
     }
 
-    private void OnSettingsCollapsed(object sender, RoutedEventArgs e) => StopDeviceLevels();
-
-    private void StopDeviceLevels()
+    private void EditProjects(Window owner)
     {
-        _levelTimer.Stop();
-        _levelMonitor?.Dispose();
-        _levelMonitor = null;
-        foreach (var option in DeviceOptions(MicrophoneBox).Concat(DeviceOptions(OutputBox))) option.Level = 0;
+        if (!ProjectsWindow.Show(owner, _settings.Projects, _meetingActive ? _session.Title : null)) return;
+        _settings.Save();
+        Log.Write($"Projects edited ({_settings.Projects.Count}).");
     }
 
-    private void UpdateDeviceLevels()
-    {
-        if (_levelMonitor?.Levels is not { } levels) return;
-        foreach (var (box, output) in new[] { (MicrophoneBox, false), (OutputBox, true) })
-            foreach (var option in DeviceOptions(box))
-            {
-                var peak = levels.GetValueOrDefault(AudioLevelMonitor.Key(output, option.Id));
-                // Jump up at once, fall back gently, so short sounds are still visible.
-                option.Level = Math.Max(MeterLevel(peak), option.Level - 0.05);
-            }
-    }
+    /// <summary>A brush from the theme (Themes/Dark.xaml), e.g. "AccentBrush".</summary>
+    private Brush ThemeBrush(string key) => TryFindResource(key) as Brush ?? Brushes.Gray;
 
-    private static IEnumerable<AudioDeviceOption> DeviceOptions(ComboBox box) =>
-        box.ItemsSource as IEnumerable<AudioDeviceOption> ?? [];
-
-    /// <summary>Peak amplitude to bar length on a decibel scale: -60 dB or quieter is empty, 0 dB full.</summary>
-    internal static double MeterLevel(float peak) =>
-        peak <= 0.001f ? 0 : Math.Clamp((20 * Math.Log10(peak) + 60) / 60, 0, 1);
-
+    // --- Caption language ---------------------------------------------------------------------
     /// <summary>What <see cref="ShowMeetingLanguage"/> last put in the override box.</summary>
     private string _shownLanguage = "";
 
@@ -967,56 +887,6 @@ public partial class MainWindow : Window
         ShowMeetingLanguage();
     }
 
-    private void OnParticipantLanguagesClick(object sender, RoutedEventArgs e)
-    {
-        if (!ParticipantLanguagesWindow.Show(this, _settings.ParticipantLanguages, _language.Present, _language.Choices())) return;
-        _settings.Save();
-        _language.LanguagesEdited();
-        ShowMeetingLanguage(); // its list offers the stored languages
-        Log.Write("Participant languages edited.");
-    }
-
-    private void OnSettingChanged(object sender, RoutedEventArgs e)
-    {
-        if (_loadingSettings) return;
-        if (!string.IsNullOrWhiteSpace(FolderBox.Text)) _settings.OutputFolder = FolderBox.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(PatternBox.Text)) _settings.FilenamePattern = PatternBox.Text.Trim();
-        _settings.SubfolderPattern = SubfolderBox.Text.Trim(); // empty = everything in the main folder
-        _settings.AutoSaveOnMeetingEnd = AutoSaveBox.IsChecked == true;
-        _settings.AutoEnableCaptions = AutoEnableBox.IsChecked == true;
-        _settings.AutoScroll = AutoScrollBox.IsChecked == true;
-        _settings.AutoCaptionLanguage = AutoLanguageBox.IsChecked == true;
-        // A picked item arrives before the text box shows it; typing clears the selection.
-        _settings.PreferredCaptionLanguage = ((PreferredLanguageBox.SelectedItem as string) ?? PreferredLanguageBox.Text).Trim();
-        _settings.AutoSaveFormats = FormatsPanel.Children.OfType<CheckBox>()
-            .Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList();
-        _reader.AutoEnableCaptions = _settings.AutoEnableCaptions;
-        _language.SettingsChanged();
-        _settings.SummaryEnabled = SummaryEnabledBox.IsChecked == true;
-        var model = ((SummaryModelBox.SelectedItem as string) ?? SummaryModelBox.Text).Trim();
-        if (model.Length > 0) _settings.SummaryModel = model;
-        if (SummaryRecentBox.SelectedIndex >= 0) _settings.SummaryRecentMinutes = SummaryRecentChoices[SummaryRecentBox.SelectedIndex];
-        if (SummaryIntervalBox.SelectedIndex >= 0) _settings.SummaryIntervalSeconds = SummaryIntervalChoices[SummaryIntervalBox.SelectedIndex];
-        _summary.SettingsChanged();
-
-        if (PeriodicSaveBox.SelectedIndex >= 0) _settings.PeriodicSaveMinutes = PeriodicSaveChoices[PeriodicSaveBox.SelectedIndex];
-        _settings.RecordAudio = RecordAudioBox.IsChecked == true;
-        if (AudioQualityBox.SelectedIndex >= 0)
-            (_settings.AudioChannels, _settings.AudioBitrateKbps, _) = AudioQualityChoices[AudioQualityBox.SelectedIndex];
-        if (AudioPartBox.SelectedIndex >= 0) _settings.AudioPartMinutes = AudioPartChoices[AudioPartBox.SelectedIndex];
-        if (MicrophoneBox.SelectedItem is AudioDeviceOption mic) _settings.MicrophoneDevice = mic.Id;
-        if (OutputBox.SelectedItem is AudioDeviceOption output) _settings.OutputDevice = output.Id;
-        _settings.Save();
-    }
-
-    private void OnBrowseClick(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFolderDialog { InitialDirectory = _settings.OutputFolder };
-        if (dialog.ShowDialog(this) != true) return;
-        FolderBox.Text = dialog.FolderName;
-        OnSettingChanged(sender, e);
-    }
-
     // --- Shutdown -----------------------------------------------------------------------------
 
     private bool ConfirmDiscardUnsaved()
@@ -1032,14 +902,12 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        OnSettingChanged(this, new RoutedEventArgs());
         if (!ConfirmDiscardUnsaved())
         {
             e.Cancel = true;
             return;
         }
         StopAudio();
-        StopDeviceLevels();
         WriteBackup();
         _backupTimer.Stop();
         _tickTimer.Stop();
