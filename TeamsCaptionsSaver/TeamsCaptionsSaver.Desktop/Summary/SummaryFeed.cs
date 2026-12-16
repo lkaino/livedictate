@@ -60,13 +60,10 @@ public sealed class SummaryFeed
 /// <summary>What Claude is asked for. The template keeps summaries short and alike from meeting to meeting.</summary>
 public static class SummaryPrompt
 {
-    public static readonly string[] MinutesLengths = ["Short", "Medium", "Detailed"];
-
     /// <param name="terms">Terms the user has corrected before: how the captions have them, and what is meant.</param>
-    /// <param name="minutesLength">One of <see cref="MinutesLengths"/>.</param>
     /// <param name="minutesInstructions">The user's own instructions for the minutes.</param>
     public static string System(string language, Project? project, IReadOnlyCollection<TermFix>? terms = null,
-        string minutesLength = "Short", string minutesInstructions = "")
+        string minutesInstructions = "")
     {
         var lang = language.Trim().Length > 0 ? $"Write in {language.Trim()}." : "Write in the language the captions are in (Finnish captions: a Finnish summary), even though these instructions and any project notes are in English.";
         var sb = new StringBuilder($$"""
@@ -147,11 +144,12 @@ public static class SummaryPrompt
               person, team or company) in bold. Only real open questions go into Open points.
             - No small talk, no filler, no closing remarks.
             - Same language and names as OVERALL; bold only names in Action items and "Agreed:"-style labels.
-            {{MinutesLengthRule(minutesLength)}}
+            - Nothing after the minutes: no remarks about lookups, unclear terms or how you wrote them.
+            {{DetailedLength}}
             """);
 
         if (minutesInstructions.Trim().Length > 0)
-            sb.Append($"\n\nThe user's own instructions for the minutes (they win over the ones above):\n{minutesInstructions.Trim()}");
+            sb.Append($"\n\nThe user's own instructions for the minutes (they win over the ones above, for the short minutes too):\n{minutesInstructions.Trim()}");
 
         if (terms is { Count: > 0 })
         {
@@ -178,31 +176,29 @@ public static class SummaryPrompt
         return sb.ToString();
     }
 
-    /// <summary>How long the minutes should be; it wins over the guidance above it where they disagree.</summary>
-    private static string MinutesLengthRule(string length) => length.Trim().ToLowerInvariant() switch
-    {
-        "detailed" => """
-            Length: detailed. A full record: length follows the meeting, from a few bullets for a short
-            check-in up to about 80 for a long technical meeting.
-            """,
-        "medium" => """
-            Length: medium; this wins over the guidance above. Purpose in one to three sentences. Per topic
-            up to about 6 bullets; nested details only for facts that matter later. Who said what only for
-            proposals, objections and decisions. In a status round, one or two bullets per person. Typically
-            250 to 600 words, at most about 900 for a long meeting.
-            """,
-        _ => """
-            Length: short; this wins over the guidance above. Someone who wasn't there should get the
-            outcome in two minutes. Purpose in one or two sentences. Per topic 1 to 4 one-sentence bullets:
-            what was concluded or agreed, the key reason, and facts that matter later (numbers, documents,
-            components). Leave out the back-and-forth, who said what (except who proposed or owns
-            something, when it matters), examples, side remarks and anything without consequence. Use
-            "###" only for Agreed. In a status round (a daily), one short bullet per person with only what
-            others need to know (blockers, things ready for review, help needed); leave out routine work.
-            Typically 100 to 300 words, at most about 500 even for a long meeting. Action items and open
-            points stay complete.
-            """,
-    };
+    private const string DetailedLength = """
+        Length: a full record, following the meeting: from a few bullets for a short check-in up to about
+        80 for a long technical meeting.
+        """;
+
+    private const string ShortLength = """
+        Someone who wasn't there should get the outcome in two minutes. Purpose in one or two sentences.
+        Per topic 1 to 4 one-sentence bullets: what was concluded or agreed, the key reason, and facts that
+        matter later (numbers, documents, components). Leave out the back-and-forth, who said what (except
+        who proposed or owns something, when it matters), examples, side remarks and anything without
+        consequence. Use "###" only for Agreed. In a status round (a daily), one short bullet per person
+        with only what others need to know (blockers, things ready for review, help needed); leave out
+        routine work. Typically 100 to 300 words, at most about 500 even for a long meeting. Action items
+        and open points stay complete.
+        """;
+
+    /// <summary>After MINUTES, in the same conversation: the short version of them.</summary>
+    public static string ShortMinutesTurn() => $"""
+        Now write the short version of these minutes, for people who weren't there. Same markdown shape,
+        headings, language and names; keep terms in double square brackets as they are.
+        {ShortLength}
+        Reply with the ===MINUTES=== marker line and the short minutes only, and nothing after them.
+        """;
 
     /// <summary>"Finnish (Finland)" -> "Finnish": the language without Teams' region.</summary>
     public static string LanguageName(string? teamsLanguage)

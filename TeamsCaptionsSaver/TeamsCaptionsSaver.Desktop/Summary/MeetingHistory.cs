@@ -19,6 +19,11 @@ public sealed record PastMeeting(string Title, DateTime StartedAt, DateTime? End
 
     public bool HasSummary => File.Exists(SummaryPath);
 
+    /// <summary>The detailed minutes, next to the short ones in <see cref="SummaryPath"/>.</summary>
+    public string DetailedPath => MeetingHistory.DetailedPathFor(SummaryPath);
+
+    public bool HasDetailed => File.Exists(DetailedPath);
+
     public TimeSpan? Duration => EndedAt is { } end && end > StartedAt ? end - StartedAt : null;
 }
 
@@ -30,6 +35,10 @@ public static partial class MeetingHistory
 {
     public static string SummaryPathFor(string transcriptPath) =>
         Path.Combine(Path.GetDirectoryName(transcriptPath)!, Path.GetFileNameWithoutExtension(transcriptPath) + " summary.md");
+
+    /// <summary>"… summary.md" -> "… summary (detailed).md"</summary>
+    public static string DetailedPathFor(string summaryPath) =>
+        Path.Combine(Path.GetDirectoryName(summaryPath)!, Path.GetFileNameWithoutExtension(summaryPath) + " (detailed).md");
 
     /// <summary>Every saved meeting with captions under <paramref name="folder"/>, the newest first.</summary>
     public static List<PastMeeting> Find(string folder)
@@ -208,7 +217,8 @@ public static partial class MeetingHistory
             }
             if (!skipping) body.Add(line);
         }
-        return new SavedSummary(string.Join("\n", body).Trim(), project, note, participants);
+        // Older summaries may end with a remark from Claude about its lookups: not part of the minutes.
+        return new SavedSummary(Minutes.DropTrailingRemarks(string.Join("\n", body).Trim()), project, note, participants);
     }
 
     /// <summary>

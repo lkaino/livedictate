@@ -24,6 +24,28 @@ public static class Minutes
     }
 
     /// <summary>A summary file: the minutes, the live summary's last minutes (if any) and a closing note.</summary>
+    /// <summary>
+    /// Drops what Claude sometimes writes after the minutes, set apart by an empty line or a rule: a remark
+    /// about its lookups or the bracketed terms, which isn't part of the minutes.
+    /// </summary>
+    public static string DropTrailingRemarks(string minutes)
+    {
+        var lines = minutes.Replace("\r\n", "\n").TrimEnd().Split('\n');
+        if (!lines.Any(l => l.StartsWith("## "))) return minutes.TrimEnd();
+        int last = Array.FindLastIndex(lines, IsStructure);
+        if (last < 0 || last == lines.Length - 1) return minutes.TrimEnd();
+        var gap = lines[last + 1].Trim();
+        var tail = string.Join("\n", lines[(last + 1)..]).Trim();
+        if ((gap.Length > 0 && gap != "---") || tail.Length > 800) return minutes.TrimEnd();
+        return string.Join("\n", lines[..(last + 1)]).TrimEnd();
+    }
+
+    private static bool IsStructure(string line)
+    {
+        var t = line.TrimStart();
+        return t.StartsWith("- ") || t.StartsWith("* ") || t.StartsWith('#') || (t.Length > 2 && char.IsDigit(t[0]) && t.Contains(". "));
+    }
+
     public static string SummaryFile(string title, DateTime startedAt, string? project, string? overall, string? recent, string note,
         IReadOnlyCollection<string>? participants = null)
     {

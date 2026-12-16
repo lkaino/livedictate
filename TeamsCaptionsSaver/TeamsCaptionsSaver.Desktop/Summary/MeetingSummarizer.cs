@@ -44,6 +44,7 @@ internal sealed class MeetingSummarizer : IDisposable
     private int _generation; // bumped per meeting, so a late answer from the last one is dropped
     private int _totalIn, _totalCached, _totalOut, _updates;
     private readonly List<TermFix> _pendingCorrections = []; // made since the last message to Claude
+    private string? _detailed; // the detailed minutes, when _overall holds the short ones
     private readonly List<SummaryNote> _meetingNotes = []; // the user's corrections to this meeting's summary
     private readonly List<SummaryNote> _pendingNotes = []; // not yet told to the current Claude conversation
 
@@ -84,6 +85,7 @@ internal sealed class MeetingSummarizer : IDisposable
         _projectPicked = false;
         _meetingNotes.Clear();
         _pendingNotes.Clear();
+        _detailed = null;
         if (_project != null) Log.Write($"Meeting summary: the meeting looks like project {_project.Name}.");
         StopClaude();
         _feed.Reset();
@@ -115,6 +117,8 @@ internal sealed class MeetingSummarizer : IDisposable
             if (generation != _generation) return;
             if (_feed.HasSentAnything || _entries.Count > 0) await Update(overall: true, everything: true, manual: false, final: true);
             if (generation != _generation) return; // the next meeting has started meanwhile
+            await WriteShortMinutes(generation);
+            if (generation != _generation) return;
             StopClaude();
             if (savePath != null && (_overall != null || _recent != null)) Save(savePath);
         }
@@ -137,7 +141,7 @@ internal sealed class MeetingSummarizer : IDisposable
             _generation++;
             StopClaude();
             _feed.Reset();
-            _recent = _overall = null;
+            _recent = _overall = _detailed = null;
             _totalIn = _totalCached = _totalOut = _updates = 0;
             _title = title;
             _startedAt = startedAt;
@@ -312,7 +316,7 @@ internal sealed class MeetingSummarizer : IDisposable
             {
                 // A new conversation knows nothing yet: it gets the whole meeting so far.
                 _feed.Reset();
-                _claude = ClaudeSession.Start(path, model, SummaryPrompt.System(language, _project, UnclearTerms.Known(_settings, _project), _settings.MinutesLength, _settings.MinutesInstructions), docs);
+                _claude = ClaudeSession.Start(path, model, SummaryPrompt.System(language, _project, UnclearTerms.Known(_settings, _project), _settings.MinutesInstructions), docs);
                 _pendingCorrections.Clear(); // the system prompt has them all
                 _pendingNotes.Clear();
                 _pendingNotes.AddRange(_meetingNotes); // a new conversation hasn't heard them
@@ -352,7 +356,9 @@ internal sealed class MeetingSummarizer : IDisposable
             if (final)
             {
                 // The minutes replace the live summary; an answer without the marker line is the minutes too.
-                parsed = new SummaryReply(null, parsed.Overall ?? parsed.Recent);
+                var minutes = parsed.Overall ?? parsed.Recent;
+                parsed = new SummaryReply(null, minutes == null ? null : Minutes.DropTrailingRemarks(minutes));
+                _detailed = null;
                 if (parsed.Overall != null) _recent = null;
             }
             if (parsed.Recent != null) _recent = parsed.Recent;
@@ -408,14 +414,54 @@ internal sealed class MeetingSummarizer : IDisposable
         return path.Length > 0;
     }
 
+    /// <summary>
+    /// After the (detailed) minutes, the short ones in the same conversation; the window and Copy minutes
+    /// show the short ones, and both are saved. If it fails, the detailed minutes are all there is.
+    /// </summary>
+    private async Task WriteShortMinutes(int generation)
+    {
+        if (_claude == null || _overall == null || _recent != null) return; // no minutes were written
+        _busy = true;
+        _window?.SetBusy(true);
+        _window?.ShowStatus("Writing the short minutes…");
+        try
+        {
+            var reply = await _claude.SendAsync(SummaryPrompt.ShortMinutesTurn(), AnswerTimeout);
+            if (generation != _generation) return;
+            if (reply.IsError) throw new InvalidOperationException(reply.Text);
+            var parsed = SummaryReply.Parse(reply.Text);
+            var shortMinutes = parsed.Overall ?? parsed.Recent;
+            if (string.IsNullOrWhiteSpace(shortMinutes)) throw new InvalidOperationException("the answer had no minutes in it");
+            _detailed = _overall;
+            _overall = Minutes.DropTrailingRemarks(UnclearTerms.Apply(shortMinutes, UnclearTerms.Known(_settings, _project)));
+            _totalIn += reply.InputTokens;
+            _totalCached += reply.CachedTokens;
+            _totalOut += reply.OutputTokens;
+            _window?.ShowSummary(null, _overall, _settings.SummaryRecentMinutes, DateTime.Now);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Short minutes weren't written: {Friendly(ex.Message)}");
+        }
+        finally
+        {
+            _busy = false;
+            _window?.SetBusy(false);
+        }
+    }
+
     private void Save(string path)
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, Minutes.SummaryFile(_title, _startedAt, _project?.Name, _overall, _recent,
-                $"Written by Claude ({_settings.SummaryModel}) from the live captions; may contain mistakes.", Participants()));
-            Log.Write($"Meeting summary saved: {Path.GetFileName(path)}");
+            var note = $"Written by Claude ({_settings.SummaryModel}) from the live captions; may contain mistakes.";
+            File.WriteAllText(path, Minutes.SummaryFile(_title, _startedAt, _project?.Name, _overall, _recent, note, Participants()));
+            var detailedPath = MeetingHistory.DetailedPathFor(path);
+            if (_detailed != null)
+                File.WriteAllText(detailedPath, Minutes.SummaryFile(_title, _startedAt, _project?.Name, _detailed, null, note, Participants()));
+            else if (File.Exists(detailedPath)) File.Delete(detailedPath); // from an earlier summary of this meeting
+            Log.Write($"Meeting summary saved: {Path.GetFileName(path)}{(_detailed != null ? " (short and detailed)" : "")}");
         }
         catch (Exception ex)
         {

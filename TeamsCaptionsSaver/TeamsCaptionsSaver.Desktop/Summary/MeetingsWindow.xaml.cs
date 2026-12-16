@@ -66,6 +66,8 @@ public partial class MeetingsWindow : Window
         FolderLink.MouseLeftButtonUp += (_, _) => ShowInFolder();
         ProjectLink.MouseLeftButtonUp += (_, _) => ShowProjectMenu();
         UnclearLink.MouseLeftButtonUp += (_, _) => CorrectTerms(UnclearTerms.Find(_summary?.Body));
+        ShortLink.MouseLeftButtonUp += (_, _) => ShowVersion(detailed: false);
+        DetailedLink.MouseLeftButtonUp += (_, _) => ShowVersion(detailed: true);
         PreviewKeyDown += OnKey;
         ShowMeeting(null);
     }
@@ -149,7 +151,7 @@ public partial class MeetingsWindow : Window
         {
             try
             {
-                _summary = MeetingHistory.ParseSummaryFile(File.ReadAllText(m.SummaryPath));
+                _summary = MeetingHistory.ParseSummaryFile(File.ReadAllText(ShownPath(m)));
             }
             catch (IOException ex)
             {
@@ -158,6 +160,14 @@ public partial class MeetingsWindow : Window
         }
         InfoText.Text = string.Join("  ·  ", info);
         ShowProject(m);
+        bool both = m.HasSummary && m.HasDetailed;
+        VersionPanel.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        bool detailedShown = both && _settings.MinutesShowDetailed;
+        foreach (var (link, active) in new[] { (ShortLink, !detailedShown), (DetailedLink, detailedShown) })
+        {
+            link.Foreground = active ? ActiveVersion : InactiveVersion;
+            link.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        }
 
         bool busy = _summarizing.Contains(m.TranscriptPath);
         if (_summary is { Body.Length: > 0 })
@@ -191,6 +201,30 @@ public partial class MeetingsWindow : Window
         SummarizeLink.IsEnabled = !busy;
         SummarizeLink.Text = busy ? "Summarizing…" : "Summarize again";
         Scroller.ScrollToTop();
+    }
+
+    private static readonly Brush ActiveVersion = Frozen(0xE6, 0xE6, 0xE6), InactiveVersion = Frozen(0x7A, 0x7A, 0x7A);
+
+    private static SolidColorBrush Frozen(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>The summary file shown: the detailed minutes if chosen and there are any, else the short ones.</summary>
+    private string ShownPath(PastMeeting m) => _settings.MinutesShowDetailed && m.HasDetailed ? m.DetailedPath : m.SummaryPath;
+
+    /// <summary>Every summary file of the meeting (short, and detailed if there is one).</summary>
+    private static IEnumerable<string> SummaryFiles(PastMeeting m) =>
+        new[] { m.SummaryPath, m.DetailedPath }.Where(File.Exists);
+
+    private void ShowVersion(bool detailed)
+    {
+        if (_settings.MinutesShowDetailed == detailed) return;
+        _settings.MinutesShowDetailed = detailed;
+        _settings.Save();
+        if (_shown is { } row) ShowMeeting(row);
     }
 
     /// <summary>"Project ESPS · from the title · with documentation ▾"</summary>
@@ -299,8 +333,8 @@ public partial class MeetingsWindow : Window
                   string.Join(", ", fixes.Select(f => $"{f.Heard} -> {f.Correct}")));
         try
         {
-            var path = row.Meeting.SummaryPath;
-            File.WriteAllText(path, UnclearTerms.ApplyEverywhere(File.ReadAllText(path), fixes));
+            foreach (var path in SummaryFiles(row.Meeting))
+                File.WriteAllText(path, UnclearTerms.ApplyEverywhere(File.ReadAllText(path), fixes));
             row.SummaryChanged();
         }
         catch (IOException ex)
@@ -348,12 +382,20 @@ public partial class MeetingsWindow : Window
         string? error = null;
         try
         {
-            var revised = await SummaryReviser.ReviseAsync(_settings, summary.Body, new SummaryNote(quote, note));
-            var noteLine = (summary.Note ?? "Written by Claude; may contain mistakes.").TrimEnd('.') + ". Corrected by the user.";
-            if (summary.Note?.Contains("Corrected by the user", StringComparison.Ordinal) == true) noteLine = summary.Note;
+            // The short and the detailed minutes both get the correction, at the same time.
+            var item = new SummaryNote(quote, note);
             var participants = row.Meeting.Participants.Count > 0 ? row.Meeting.Participants : null;
-            await File.WriteAllTextAsync(row.Meeting.SummaryPath,
-                Minutes.SummaryFile(row.Meeting.Title, row.Meeting.StartedAt, summary.Project, revised, null, noteLine, participants));
+            await Task.WhenAll(SummaryFiles(row.Meeting).ToList().Select(async path =>
+            {
+                var saved = MeetingHistory.ParseSummaryFile(await File.ReadAllTextAsync(path));
+                if (saved.Body.Length == 0) return;
+                var revised = await SummaryReviser.ReviseAsync(_settings, saved.Body, item);
+                var noteLine = saved.Note?.Contains("Corrected by the user", StringComparison.Ordinal) == true
+                    ? saved.Note
+                    : (saved.Note ?? "Written by Claude; may contain mistakes.").TrimEnd('.') + ". Corrected by the user.";
+                await File.WriteAllTextAsync(path,
+                    Minutes.SummaryFile(row.Meeting.Title, row.Meeting.StartedAt, saved.Project, revised, null, noteLine, participants));
+            }));
             row.SummaryChanged();
         }
         catch (Exception ex)

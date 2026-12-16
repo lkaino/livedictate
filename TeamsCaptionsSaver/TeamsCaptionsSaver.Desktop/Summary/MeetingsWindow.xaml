@@ -241,6 +241,13 @@
                 <TextBlock x:Name="InfoText" Foreground="#7A7A7A" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap" />
                 <TextBlock x:Name="ProjectLink" Style="{StaticResource Link}" FontSize="12.5" Margin="0,3,0,0" HorizontalAlignment="Left"
                            ToolTip="The meeting's project: its notes and documentation help Claude get names and terms right. Click to change it." />
+                <StackPanel x:Name="VersionPanel" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="ShortLink" Text="Short" FontSize="12.5" Cursor="Hand"
+                               ToolTip="The outcome: what was agreed and decided, actions and open points" />
+                    <TextBlock Text="  ·  " FontSize="12.5" Foreground="{StaticResource Faint}" />
+                    <TextBlock x:Name="DetailedLink" Text="Detailed" FontSize="12.5" Cursor="Hand"
+                               ToolTip="The full record: the discussion, reasons and who said what" />
+                </StackPanel>
             </StackPanel>
 
             <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Padding="0,0,14,0">

@@ -89,9 +89,6 @@ public partial class SettingsWindow : Window
         SummaryRecentBox.SelectedIndex = NearestIndex(SummaryRecentChoices, _settings.SummaryRecentMinutes);
         SummaryIntervalBox.ItemsSource = SummaryIntervalChoices.Select(s => s < 60 ? $"{s} s" : $"{s / 60} min").ToList();
         SummaryIntervalBox.SelectedIndex = NearestIndex(SummaryIntervalChoices, _settings.SummaryIntervalSeconds);
-        MinutesLengthBox.ItemsSource = SummaryPrompt.MinutesLengths;
-        MinutesLengthBox.SelectedIndex = Math.Max(0, Array.FindIndex(SummaryPrompt.MinutesLengths,
-            l => string.Equals(l, _settings.MinutesLength, StringComparison.OrdinalIgnoreCase)));
         MinutesInstructionsBox.Text = _settings.MinutesInstructions;
 
         foreach (var (ext, label) in TranscriptExporter.Formats)
@@ -176,7 +173,6 @@ public partial class SettingsWindow : Window
         if (model.Length > 0) _settings.SummaryModel = model;
         if (SummaryRecentBox.SelectedIndex >= 0) _settings.SummaryRecentMinutes = SummaryRecentChoices[SummaryRecentBox.SelectedIndex];
         if (SummaryIntervalBox.SelectedIndex >= 0) _settings.SummaryIntervalSeconds = SummaryIntervalChoices[SummaryIntervalBox.SelectedIndex];
-        if (MinutesLengthBox.SelectedIndex >= 0) _settings.MinutesLength = SummaryPrompt.MinutesLengths[MinutesLengthBox.SelectedIndex];
         _settings.MinutesInstructions = MinutesInstructionsBox.Text.Trim();
         if (PeriodicSaveBox.SelectedIndex >= 0) _settings.PeriodicSaveMinutes = PeriodicSaveChoices[PeriodicSaveBox.SelectedIndex];
         _settings.RecordAudio = RecordAudioBox.IsChecked == true;

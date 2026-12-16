@@ -104,16 +104,31 @@ public class UnclearTermsTests
     }
 
     [Fact]
-    public void Prompt_MinutesLengthAndInstructions()
+    public void Prompt_DetailedMinutesThenShort()
     {
-        var shortPrompt = SummaryPrompt.System("Finnish", null);
-        Assert.Contains("Length: short", shortPrompt);
-        Assert.DoesNotContain("up to about 80", shortPrompt);
-        Assert.DoesNotContain("own instructions", shortPrompt);
-        Assert.Contains("Length: medium", SummaryPrompt.System("Finnish", null, minutesLength: "Medium"));
-        var detailed = SummaryPrompt.System("Finnish", null, minutesLength: "detailed", minutesInstructions: "  List the tickets.  ");
-        Assert.Contains("up to about 80", detailed);
-        Assert.EndsWith("(they win over the ones above):\nList the tickets.", detailed);
+        var system = SummaryPrompt.System("Finnish", null);
+        Assert.Contains("80 for a long technical meeting", system);
+        Assert.Contains("Nothing after the minutes", system);
+        Assert.DoesNotContain("own instructions", system);
+        Assert.EndsWith("(they win over the ones above, for the short minutes too):\nList the tickets.",
+            SummaryPrompt.System("Finnish", null, minutesInstructions: "  List the tickets.  "));
+        var shortTurn = SummaryPrompt.ShortMinutesTurn();
+        Assert.Contains("short version of these minutes", shortTurn);
+        Assert.Contains("at most about 500", shortTurn);
+        Assert.Contains("===MINUTES===", shortTurn);
+    }
+
+    [Fact]
+    public void DropTrailingRemarks_OnlyARemarkAfterTheMinutes()
+    {
+        const string minutes = "## Tarkoitus\nX.\n## Avoimet kohdat\n- Onko FTA paras työkalu?";
+        Assert.Equal(minutes, Minutes.DropTrailingRemarks(minutes + "\n\nTarkistin dokumentaatiosta yhden nimen: D7.1."));
+        Assert.Equal(minutes, Minutes.DropTrailingRemarks(minutes + "\n\n---\n\nTermi jäi hakasulkeisiin."));
+        // A wrapped bullet, a paragraph section and a live summary without "##" sections are kept.
+        Assert.Equal(minutes + "\n  jatkuu", Minutes.DropTrailingRemarks(minutes + "\n  jatkuu"));
+        Assert.Equal("## A\nJust a paragraph.", Minutes.DropTrailingRemarks("## A\nJust a paragraph."));
+        Assert.Equal("### Topics\n- x\n\nnote", Minutes.DropTrailingRemarks("### Topics\n- x\n\nnote"));
+        Assert.Equal("C:\\m\\a summary (detailed).md", MeetingHistory.DetailedPathFor("C:\\m\\a summary.md"));
     }
 
     [Fact]

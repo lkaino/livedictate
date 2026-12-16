@@ -511,25 +511,10 @@
                 </Border>
 
                 <Border Style="{StaticResource SettingRow}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="{StaticResource ControlColumn}" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Style="{StaticResource Text}">
-                            <TextBlock Text="Minutes length" Style="{StaticResource Label}" />
-                            <TextBlock Style="{StaticResource Help}"
-                                       Text="How much the minutes at the end of a meeting record. Short: outcomes, agreements and actions. Detailed: also the discussion, reasons and who said what." />
-                        </StackPanel>
-                        <ComboBox x:Name="MinutesLengthBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnSettingChanged" />
-                    </Grid>
-                </Border>
-
-                <Border Style="{StaticResource SettingRow}">
                     <StackPanel>
                         <TextBlock Text="Your instructions for the minutes" Style="{StaticResource Label}" />
                         <TextBlock Style="{StaticResource Help}" Margin="0,2,0,8"
-                                   Text="Added to Claude's instructions, and they win over them. For example: &quot;No status round, only decisions&quot; or &quot;Always list the tickets mentioned&quot;. Try a change with Summarize again in Meetings." />
+                                   Text="Claude writes short minutes and detailed ones (Meetings shows either). These are added to its instructions for both, and win over them. For example: &quot;No status round, only decisions&quot; or &quot;Always list the tickets mentioned&quot;. Try a change with Summarize again in Meetings." />
                         <TextBox x:Name="MinutesInstructionsBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="160"
                                  VerticalScrollBarVisibility="Auto" LostFocus="OnSettingChanged" />
                     </StackPanel>

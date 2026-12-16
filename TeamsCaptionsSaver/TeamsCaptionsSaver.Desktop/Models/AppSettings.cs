@@ -46,8 +46,8 @@ public sealed class AppSettings
 
     public bool SummaryTopmost { get; set; } = true;
 
-    /// <summary>How long the minutes are: "Short", "Medium" or "Detailed".</summary>
-    public string MinutesLength { get; set; } = "Short";
+    /// <summary>Meetings shows the detailed minutes instead of the short ones.</summary>
+    public bool MinutesShowDetailed { get; set; }
 
     /// <summary>The user's own instructions for the minutes, added to Claude's (empty = none).</summary>
     public string MinutesInstructions { get; set; } = "";
